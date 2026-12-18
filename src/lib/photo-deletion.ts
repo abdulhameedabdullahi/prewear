@@ -24,11 +24,25 @@ export async function deleteShopperPhotos(opts: { shopperIds: string[] }) {
     .in("photo_id", ids)
     .not("result_path", "is", null);
 
-  await db.storage.from(BUCKETS.photos).remove(list.map((p) => p.storage_path));
+  // Demo shoppers share a seeded sample's file: never remove a file another live row still uses.
+  const paths = [...new Set(list.map((p) => p.storage_path))];
+  const { data: shared } = await db
+    .from("photos")
+    .select("storage_path")
+    .in("storage_path", paths)
+    .not("id", "in", `(${ids.join(",")})`)
+    .is("deleted_at", null);
+  const keep = new Set(((shared ?? []) as { storage_path: string }[]).map((s) => s.storage_path));
+  const removable = paths.filter((p) => !keep.has(p));
+  if (removable.length) await db.storage.from(BUCKETS.photos).remove(removable);
   const resultPaths = ((results ?? []) as { result_path: string }[]).map((r) => r.result_path);
   if (resultPaths.length) await db.storage.from(BUCKETS.results).remove(resultPaths);
 
-  await db.from("tryons").update({ result_path: null } as never).in("photo_id", ids);
+  // Mark as failed so the cache never serves a result that no longer exists.
+  await db
+    .from("tryons")
+    .update({ result_path: null, status: "failed", error: "photo deleted" } as never)
+    .in("photo_id", ids);
   await db.from("photos").update({ deleted_at: new Date().toISOString() } as never).in("id", ids);
   return ids.length;
 }
