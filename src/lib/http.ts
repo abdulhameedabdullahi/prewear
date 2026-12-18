@@ -1,4 +1,5 @@
 import "server-only";
+import { unstable_rethrow } from "next/navigation";
 import type { z } from "zod";
 
 export class HttpError extends Error {
@@ -31,6 +32,7 @@ export function handle<A extends unknown[]>(fn: (...args: A) => Promise<Response
     try {
       return await fn(...args);
     } catch (err) {
+      unstable_rethrow(err); // let Next.js prerender/redirect signals through
       if (err instanceof HttpError) {
         return json({ error: err.message, code: err.code }, { status: err.status });
       }

@@ -30,7 +30,6 @@ export default function NewCampaignPage() {
     router.push(`/dashboard/${body.id}`);
   }
 
-  const [inTwoWeeks] = useState(() => new Date(Date.now() + 14 * 864e5).toISOString().slice(0, 10));
 
   return (
     <form onSubmit={submit} className="mx-auto flex max-w-md flex-col gap-4">
@@ -45,7 +44,7 @@ export default function NewCampaignPage() {
       </label>
       <label className="flex flex-col gap-1">
         <span className="text-sm font-medium">Closing date</span>
-        <input name="closesAt" type="date" className="field" required defaultValue={inTwoWeeks} />
+        <input name="closesAt" type="date" className="field" required />
       </label>
       <label className="flex flex-col gap-1">
         <span className="text-sm font-medium">Deposit (% of price)</span>
