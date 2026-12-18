@@ -1,0 +1,66 @@
+import { z } from "zod";
+
+export const campaignCreate = z.object({
+  title: z.string().trim().min(2).max(80),
+  brandName: z.string().trim().min(2).max(60),
+  closesAt: z.coerce.date().refine((d) => d.getTime() > Date.now(), "Closing date must be in the future"),
+  depositPct: z.number().int().min(5).max(100).default(20),
+  photoRetentionDays: z.number().int().min(1).max(30).default(7),
+  tryonCap: z.number().int().min(0).max(95).default(30),
+});
+
+export const campaignPatch = z.object({
+  title: z.string().trim().min(2).max(80).optional(),
+  brandName: z.string().trim().min(2).max(60).optional(),
+  closesAt: z.coerce.date().optional(),
+  depositPct: z.number().int().min(5).max(100).optional(),
+  photoRetentionDays: z.number().int().min(1).max(30).optional(),
+  tryonCap: z.number().int().min(0).max(95).optional(),
+  action: z.enum(["publish", "close"]).optional(),
+});
+
+const list = z.array(z.string().trim().min(1).max(40)).max(12);
+
+export const designFields = z.object({
+  title: z.string().trim().min(2).max(120),
+  description: z.string().trim().max(600).optional(),
+  priceNgn: z.coerce.number().int().min(500).max(10_000_000),
+  colourways: list.default([]),
+  sizes: list.default([]),
+  allowsCustom: z.boolean().default(false),
+  threshold: z.coerce.number().int().min(1).max(1000).default(10),
+});
+
+export const consentBody = z.object({
+  ageConfirmed: z.literal(true, { error: "You must be 18 or older" }),
+  consent: z.literal(true, { error: "Tick the box to agree" }),
+  consentTextVersion: z.string().min(1),
+});
+
+const inches = z.number().min(10).max(80);
+export const measurements = z.object({ bust: inches, waist: inches, hip: inches, length: inches });
+export type Measurements = z.infer<typeof measurements>;
+
+export const reactionBody = z.object({
+  designId: z.uuid(),
+  choice: z.enum(["buy", "maybe", "no"]),
+  colour: z.string().max(40).optional(),
+  size: z.string().max(20).optional(),
+  measurements: measurements.optional(),
+});
+
+export const preorderBody = z
+  .object({
+    designId: z.uuid(),
+    name: z.string().trim().min(2).max(80),
+    phone: z
+      .string()
+      .trim()
+      .regex(/^\+?[0-9 ]{10,16}$/, "Enter a valid phone number")
+      .optional(),
+    email: z.email().optional(),
+    colour: z.string().max(40).optional(),
+    size: z.string().max(20).optional(),
+    measurements: measurements.optional(),
+  })
+  .refine((b) => b.phone || b.email, "Add a phone number or email so we can refund or update you");
