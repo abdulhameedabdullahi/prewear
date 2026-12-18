@@ -1,0 +1,56 @@
+import "server-only";
+import { adminClient } from "@/lib/supabase/admin";
+import { HttpError } from "@/lib/http";
+
+export type Campaign = {
+  id: string;
+  designer_id: string;
+  slug: string;
+  title: string;
+  brand_name: string;
+  status: "draft" | "live" | "closed";
+  closes_at: string;
+  deposit_pct: number;
+  photo_retention_days: number;
+  tryon_cap: number;
+  is_demo: boolean;
+};
+
+export type Design = {
+  id: string;
+  campaign_id: string;
+  position: number;
+  title: string;
+  description: string | null;
+  price_ngn: number;
+  garment_image_path: string | null;
+  colourways: string[];
+  sizes: string[];
+  allows_custom: boolean;
+  threshold: number;
+  status: "active" | "producing" | "cancelled";
+};
+
+/** Public lookup by slug for customer routes. Only live (or closed, read-only) campaigns. */
+export async function campaignBySlug(slug: string, opts: { requireLive?: boolean } = {}) {
+  const { data } = await adminClient()
+    .from("campaigns")
+    .select("*")
+    .eq("slug", slug)
+    .neq("status", "draft")
+    .maybeSingle<Campaign>();
+  if (!data) throw new HttpError(404, "Campaign not found", "NOT_FOUND");
+  if (opts.requireLive && data.status !== "live") throw new HttpError(409, "This campaign has closed", "CLOSED");
+  return data;
+}
+
+export async function designsFor(campaignId: string) {
+  const { data, error } = await adminClient()
+    .from("designs")
+    .select("*")
+    .eq("campaign_id", campaignId)
+    .neq("status", "cancelled")
+    .order("position");
+  if (error) throw error;
+  return (data ?? []) as Design[];
+}
