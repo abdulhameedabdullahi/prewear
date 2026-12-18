@@ -1,6 +1,6 @@
 import "server-only";
 import { Clothsy } from "clothsy-ai";
-import { env, useClothsyMock } from "@/lib/env";
+import { env, isClothsyMock } from "@/lib/env";
 
 export type ProviderStatus = { status: "pending" | "success" | "failed"; resultUrl: string | null; message?: string };
 
@@ -64,6 +64,6 @@ class MockProvider implements TryOnProvider {
 const g = globalThis as unknown as { __tryonProvider?: TryOnProvider };
 
 export function provider(): TryOnProvider {
-  g.__tryonProvider ??= useClothsyMock() ? new MockProvider() : new ClothsyProvider();
+  g.__tryonProvider ??= isClothsyMock() ? new MockProvider() : new ClothsyProvider();
   return g.__tryonProvider;
 }

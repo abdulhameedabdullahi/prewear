@@ -35,4 +35,4 @@ export function env(): ServerEnv {
   return cached;
 }
 
-export const useClothsyMock = () => env().CLOTHSY_MOCK === "1" || !env().CLOTHSY_API_KEY;
+export const isClothsyMock = () => env().CLOTHSY_MOCK === "1" || !env().CLOTHSY_API_KEY;

@@ -1,26 +1,49 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #fbf7f1;
+  --surface: #ffffff;
+  --foreground: #1c1712;
+  --muted: #6b6258;
+  --line: #e7ded2;
+  --accent: #0f6b4f; /* emerald */
+  --accent-contrast: #ffffff;
+  --gold: #c98b1d;
+  --danger: #b42318;
 }
 
 @theme inline {
   --color-background: var(--background);
+  --color-surface: var(--surface);
   --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-accent: var(--accent);
+  --color-accent-contrast: var(--accent-contrast);
+  --color-gold: var(--gold);
+  --color-danger: var(--danger);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+}
+
+/* Tap targets ≥ 44 px (PRD: Mobile) */
+@utility btn {
+  @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-full px-5 font-medium transition disabled:opacity-50;
+}
+@utility btn-primary {
+  @apply btn bg-accent text-accent-contrast hover:brightness-110;
+}
+@utility btn-ghost {
+  @apply btn border border-line bg-surface hover:bg-background;
+}
+@utility field {
+  @apply min-h-11 w-full rounded-xl border border-line bg-surface px-3 py-2 outline-none focus:border-accent focus:ring-2 focus:ring-accent/20;
+}
+@utility card {
+  @apply rounded-2xl border border-line bg-surface p-4;
 }
