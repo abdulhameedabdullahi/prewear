@@ -44,3 +44,7 @@ next-env.d.ts
 # supabase local
 supabase/.branches
 supabase/.temp
+
+# demo assets: model photos are personal data, keep them out of the repo
+scripts/demo-assets/*
+!scripts/demo-assets/manifest.example.json

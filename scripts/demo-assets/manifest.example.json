@@ -1,0 +1,39 @@
+{
+  "designerEmail": "demo@prewear.invalid",
+  "brand": "Adaeze Studio",
+  "title": "December Ankara drop",
+  "whatsapp": "+2348000000000",
+  "liveTryonCap": 20,
+  "sampleShoppers": 30,
+  "garments": [
+    {
+      "image": "garments/wrap-dress.jpg",
+      "title": "Ankara wrap dress, puff sleeves",
+      "priceNgn": 45000,
+      "colourways": ["Emerald", "Mustard"],
+      "threshold": 10,
+      "demand": 0.55
+    },
+    {
+      "image": "garments/kaftan.jpg",
+      "title": "Adire kaftan, wide sleeves",
+      "priceNgn": 38000,
+      "colourways": ["Indigo", "Rust"],
+      "threshold": 10,
+      "demand": 0.35
+    },
+    {
+      "image": "garments/buba-iro.jpg",
+      "title": "Aso-oke buba and iro set",
+      "priceNgn": 65000,
+      "colourways": ["Gold", "Wine"],
+      "threshold": 8,
+      "demand": 0.2
+    }
+  ],
+  "models": [
+    { "name": "Model 1", "image": "models/model-1.jpg" },
+    { "name": "Model 2", "image": "models/model-2.jpg" },
+    { "name": "Model 3", "image": "models/model-3.jpg" }
+  ]
+}
