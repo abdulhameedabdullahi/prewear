@@ -357,19 +357,25 @@ function Gallery({
   const [index, setIndex] = useState(0);
   const design = designs[index];
 
-  // Poll every 3 s while any try-on is pending. Each finishes independently.
+  // Poll every 3 s while any try-on is pending. Each finishes independently. Try-ons that were
+  // already done (cache hit after a reload) arrive without a result URL, so fetch those once,
+  // straight away.
   useEffect(() => {
-    const pending = Object.entries(tryons).filter(([, t]) => t.status === "pending" && t.tryonId);
+    const needsUrl = ([, t]: [string, TryOnState]) => t.status === "done" && !t.resultUrl;
+    const pending = Object.entries(tryons).filter((e) => e[1].tryonId && (e[1].status === "pending" || needsUrl(e)));
     if (!pending.length) return;
+    const delay = pending.every(needsUrl) ? 0 : 3000;
     const timer = setTimeout(async () => {
       const updates = await Promise.all(
         pending.map(async ([designId, t]) => {
           const { ok, body } = await api(`/api/tryons/${t.tryonId}`);
-          return [designId, ok ? { ...t, status: body.status, resultUrl: body.resultUrl, error: body.error } : t] as const;
+          if (ok) return [designId, { ...t, status: body.status, resultUrl: body.resultUrl, error: body.error }] as const;
+          // A pending one just tries again next round; a finished one would loop, so stop and say so.
+          return [designId, t.status === "done" ? { ...t, status: "failed", error: "Your preview didn’t load. Refresh the page to try again." } : t] as const;
         }),
       );
       setTryons((prev) => ({ ...prev, ...Object.fromEntries(updates) }));
-    }, 3000);
+    }, delay);
     return () => clearTimeout(timer);
   }, [tryons, setTryons]);
 
