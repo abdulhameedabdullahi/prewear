@@ -1,0 +1,9 @@
+<!-- @dsCard group="Try-on" height=560 -->
+<div class="pw-pv"><section class="pw-room" aria-live="polite">
+ <span class="overline muted">Your fitting room</span>
+ <h2 class="h3" style="margin:0" data-msg>Preparing your fitting room…</h2>
+ <div class="pw-room__frame pw-weave"><svg viewBox="0 0 300 400" preserveAspectRatio="none" aria-hidden="true"><rect x="10" y="10" width="280" height="380" rx="10"/></svg><div class="pw-room__thumb pw-weave" style="background-color:var(--surface-raised)"></div></div>
+ <ul class="pw-steps"><li><span class="pw-dot pw-dot--done"></span>Ìràwọ̀ wrap dress <span class="muted">· ready</span></li><li><span class="pw-dot pw-dot--now"></span>Emerald kaftan set <span class="muted">· dressing you now</span></li><li><span class="pw-dot"></span>Adire shirt <span class="muted">· next</span></li></ul>
+ <p class="body-sm muted" style="margin:0;display:flex;gap:8px;align-items:center"><svg class="pw-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg> Only you can see your photo. It’s deleted on 7 Jan.</p>
+</section></div>
+<script>var m=['Preparing your fitting room…','Getting your selected look ready…','Bringing the design to life…','Almost ready. Your look is taking shape…'],el=document.querySelector('[data-msg]'),mq=matchMedia('(prefers-reduced-motion: reduce)'),i=0,t=null;function start(){if(mq.matches||t)return;t=setInterval(function(){if(i<m.length-1){i++;el.textContent=m[i];}else{clearInterval(t);}},3500);}function stop(){clearInterval(t);t=null;}mq.addEventListener('change',function(){if(mq.matches)stop();else start();});start();</script>

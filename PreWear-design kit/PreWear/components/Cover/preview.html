@@ -1,0 +1,31 @@
+<!-- @dsCard height=288 -->
+<div class="cv">
+<svg class="cv-art" viewBox="0 0 960 288" aria-hidden="true">
+<!--
+blocks: accent (Oxblood) 232x288 slab, surface-inverse 232x176, gold 112x104, status-info (indigo) 112x104
+arrangement: one tall slab with three satellites, flush to the top, right and bottom edges, space-1 (8px) gaps
+pattern: literal motif, the tacking stitch, because the README makes it the brand's idea ("tried on, not yet made"); four dashed rules cut from the ground (surface-page) across the slab and the inverse block
+scales: stitch 6/4 dash, gaps space-1, corners radius-md
+-->
+<rect class="b-accent" x="488" y="0" width="232" height="288"/>
+<rect class="b-inverse" x="728" y="0" width="232" height="176"/>
+<rect class="b-gold" x="728" y="184" width="112" height="104"/>
+<rect class="b-info" x="848" y="184" width="112" height="104"/>
+<line class="st" x1="512" y1="56" x2="936" y2="56"/>
+<line class="st" x1="512" y1="96" x2="936" y2="96"/>
+<line class="st" x1="512" y1="136" x2="936" y2="136"/>
+<line class="st" x1="512" y1="248" x2="696" y2="248"/>
+</svg>
+<div class="cv-text"><div class="cv-name">Pre<span>W</span>ear</div><div class="cv-tag">Your customers PreWear it. You only make what sells.</div></div>
+</div>
+<style>
+.cv{position:relative;width:960px;height:288px;background:var(--surface-page);overflow:hidden}
+.cv-art{position:absolute;inset:0;width:960px;height:288px}
+.cv-art rect{rx:var(--radius-md);ry:var(--radius-md)}
+.b-accent{fill:var(--accent)}.b-inverse{fill:var(--surface-inverse)}.b-gold{fill:var(--gold)}.b-info{fill:var(--status-info)}
+.st{stroke:var(--surface-page);stroke-width:2;stroke-dasharray:6 4}
+.cv-text{position:absolute;left:48px;bottom:44px;max-width:420px}
+.cv-name{font-family:var(--font-display);font-weight:500;font-size:104px;line-height:.95;letter-spacing:-0.015em;color:var(--text-primary)}
+.cv-name span{font-style:italic}
+.cv-tag{margin-top:16px;font:400 14px/20px var(--font-sans);color:var(--text-muted)}
+</style>

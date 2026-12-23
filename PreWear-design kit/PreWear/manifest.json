@@ -1,0 +1,115 @@
+{
+  "manifestVersion": 3,
+  "name": "PreWear",
+  "namespace": "PreWear",
+  "files": [
+    "components/Alert/README.md",
+    "components/Badge/README.md",
+    "components/Button/README.md",
+    "components/ConsentPanel/README.md",
+    "components/EmptyState/README.md",
+    "components/Field/README.md",
+    "components/FittingRoom/README.md",
+    "components/Logo/README.md",
+    "components/Measurements/README.md",
+    "components/MetricCard/README.md",
+    "components/Patterns/README.md",
+    "components/PaymentSummary/README.md",
+    "components/ProductCard/README.md",
+    "components/ReactionBar/README.md",
+    "components/RecommendationCard/README.md",
+    "components/TryOnReveal/README.md",
+    "components/VariantPicker/README.md",
+    "components/bundle.css",
+    "tokens.css"
+  ],
+  "libraries": [],
+  "components": [
+    {
+      "name": "Alert",
+      "group": "Display",
+      "summary": "Inline messages for success, warning, error and information."
+    },
+    {
+      "name": "Badge",
+      "group": "Display",
+      "summary": "Status badges, the AI-generated preview label, collection numbers and overlines."
+    },
+    {
+      "name": "Button",
+      "group": "Actions",
+      "summary": "Every tappable action: primary, secondary, tertiary, destructive, icon, on-accent, loading and disabled."
+    },
+    {
+      "name": "ConsentPanel",
+      "group": "Forms",
+      "summary": "The screen before a customer uploads a photo: what happens to it, who sees it, when it is deleted, and an 18+ agreement."
+    },
+    {
+      "name": "EmptyState",
+      "group": "Display",
+      "summary": "What a designer or customer sees when there is nothing yet: an adire-dot motif, a warm headline, one sentence and one action."
+    },
+    {
+      "name": "Field",
+      "group": "Forms",
+      "summary": "Text inputs, naira and unit affixes, help and error text, checkboxes and the photo upload zone."
+    },
+    {
+      "name": "FittingRoom",
+      "group": "Try-on",
+      "summary": "The 10–30 second wait while a try-on is generated, presented as a fitting room rather than a spinner."
+    },
+    {
+      "name": "Logo",
+      "group": "Brand",
+      "summary": "The PreWear wordmark and its P monogram, the only marks the brand uses."
+    },
+    {
+      "name": "Measurements",
+      "group": "Forms",
+      "summary": "Custom measurement entry for made-to-measure designs, in inches."
+    },
+    {
+      "name": "MetricCard",
+      "group": "Dashboard",
+      "summary": "Single numbers and per-design demand rows that sit under the RecommendationCard."
+    },
+    {
+      "name": "Patterns",
+      "group": "Brand",
+      "summary": "The four textile-derived graphics: tacking stitch, aso-oke weave, adire dots and Ankara colour blocks."
+    },
+    {
+      "name": "PaymentSummary",
+      "group": "Commerce",
+      "summary": "The deposit step: what is reserved, what is paid now, what is paid later, and the refund promise."
+    },
+    {
+      "name": "ProductCard",
+      "group": "Display",
+      "summary": "A design in a campaign: garment image, collection number, name, variant summary and price."
+    },
+    {
+      "name": "ReactionBar",
+      "group": "Actions",
+      "summary": "The three answers a customer gives each design: I’d buy this, Maybe, Not for me."
+    },
+    {
+      "name": "RecommendationCard",
+      "group": "Dashboard",
+      "summary": "The hero of the designer dashboard: which design to produce first and the three facts behind it."
+    },
+    {
+      "name": "TryOnReveal",
+      "group": "Try-on",
+      "summary": "The moment a customer sees themselves in a design: a blur-to-sharp reveal with the AI label and a three-way comparison."
+    },
+    {
+      "name": "VariantPicker",
+      "group": "Forms",
+      "summary": "Colour swatches and size chips for choosing a design’s variant before reserving."
+    }
+  ],
+  "assetGroups": []
+}

@@ -1,0 +1,15 @@
+<!-- @dsCard group="Forms" height=500 -->
+<div class="pw-pv"><section class="pw-card" style="width:400px"><div class="pw-card__body" style="padding:24px;gap:16px">
+ <span class="overline muted">Before you upload</span>
+ <h2 class="h2" style="margin:0">Your photo stays yours.</h2>
+ <div class="pw-col" style="gap:14px">
+  <div class="pw-row" style="flex-wrap:nowrap;align-items:flex-start"><span style="color:var(--accent)"><svg class="pw-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></span><p class="body" style="margin:0"><strong>What we do:</strong> we use one photo to show you wearing this campaign’s designs. The pictures are AI-generated previews, not photos of the finished clothes.</p></div>
+  <div class="pw-row" style="flex-wrap:nowrap;align-items:flex-start"><span style="color:var(--accent)"><svg class="pw-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></span><p class="body" style="margin:0"><strong>Who sees it:</strong> only you. The designer sees your choices, never your photo.</p></div>
+  <div class="pw-row" style="flex-wrap:nowrap;align-items:flex-start"><span style="color:var(--accent)"><svg class="pw-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg></span><p class="body" style="margin:0"><strong>When it’s deleted:</strong> automatically on 7 January 2027, or any time you tap “Delete my photo”.</p></div>
+ </div>
+ <span class="pw-stitch pw-stitch--line"></span>
+ <label class="pw-check"><input type="checkbox" id="ok"> <span>I’m 18 or older and I agree to this use of my photo.</span></label>
+ <button class="pw-btn pw-btn--primary pw-btn--block" id="go" disabled>Continue</button>
+ <button class="pw-btn pw-btn--tertiary" style="align-self:center">Read the full privacy notice</button>
+</div></section></div>
+<script>var c=document.getElementById('ok'),b=document.getElementById('go');c.addEventListener('change',function(){b.disabled=!c.checked;});</script>
