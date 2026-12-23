@@ -14,6 +14,7 @@
   --text-muted: #6b625a; /* Secondary copy, help text, meta lines on surface-page, surface-raised, surface-sunken (4.8:1+ both themes). */
   --text-inverse: var(--paper); /* Text on surface-inverse. */
   --accent: var(--oxblood); /* Primary buttons, selected states, links, the recommendation card. Text in accent on surface-page/raised: 7:1 light, 5.4:1 dark. */
+  --logo-stitch: var(--accent); /* The wordmark’s tacking stitch: accent on light, gold on dark. */
   --accent-hover: #6a2f36; /* Hover and pressed fill of accent buttons; keeps on-accent text readable. */
   --accent-subtle: #f1e3e2; /* Tinted ground for accent badges and selected rows; accent text on it reads 6.4:1 light, 4.6:1 dark. */
   --on-accent: #fbf8f3; /* Text and icons on accent and accent-hover fills (7.5:1 light, 5:1 dark). */
@@ -42,6 +43,7 @@
   --text-muted: #b3a99c;
   --text-inverse: var(--ink);
   --accent: #c97b84;
+  --logo-stitch: var(--gold); /* The wordmark’s tacking stitch: accent on light, gold on dark. */
   --accent-hover: #d8949c;
   --accent-subtle: #3a2326;
   --on-accent: var(--ink);
@@ -72,6 +74,7 @@
     --text-muted: #b3a99c;
     --text-inverse: var(--ink);
     --accent: #c97b84;
+    --logo-stitch: var(--gold); /* The wordmark’s tacking stitch: accent on light, gold on dark. */
     --accent-hover: #d8949c;
     --accent-subtle: #3a2326;
     --on-accent: var(--ink);
