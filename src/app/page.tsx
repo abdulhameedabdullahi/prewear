@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Wordmark } from "@/components/pw/brand";
+import { Wordmark } from "@/components/pw/logo";
 
 const steps = [
   {
@@ -20,7 +20,7 @@ export default function Home() {
   return (
     <div className="mx-auto flex w-full max-w-[1200px] flex-1 flex-col px-4 sm:px-10">
       <header className="flex items-center justify-between py-6">
-        <Wordmark size={28} />
+        <Wordmark height={36} />
         <Link href="/signin" className="pw-btn pw-btn--tertiary">
           Sign in
         </Link>

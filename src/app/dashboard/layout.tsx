@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Wordmark } from "@/components/pw/brand";
+import { Monogram, Wordmark } from "@/components/pw/logo";
 import { PlusIcon } from "@/components/pw/icons";
 
 export default function DashboardLayout({ children }: LayoutProps<"/dashboard">) {
@@ -8,7 +8,9 @@ export default function DashboardLayout({ children }: LayoutProps<"/dashboard">)
       <header className="border-b border-line bg-raised">
         <nav className="mx-auto flex max-w-[1200px] items-center justify-between px-4 py-3 sm:px-10">
           <Link href="/dashboard" aria-label="Your campaigns">
-            <Wordmark size={24} />
+            {/* The monogram on phones, where the header is tight; the wordmark from 640 px up. */}
+            <Monogram size={32} className="sm:hidden" />
+            <Wordmark height={32} className="hidden sm:block" />
           </Link>
           <Link href="/dashboard/new" className="pw-btn pw-btn--secondary">
             <PlusIcon /> New campaign

@@ -7,7 +7,7 @@ import { creditsUsed } from "@/lib/tryon/credit-guard";
 import { env } from "@/lib/env";
 import { activeProviderName, isMockJob, providerNamed } from "@/lib/tryon/provider";
 import type { TryonChecks } from "@/lib/tryon/pipeline";
-import { Wordmark } from "@/components/pw/brand";
+import { Monogram } from "@/components/pw/logo";
 
 export const metadata: Metadata = { title: "Admin" };
 
@@ -200,7 +200,7 @@ function Stat({ label, value }: { label: string; value: string }) {
 export default function AdminPage() {
   return (
     <main className="mx-auto flex w-full max-w-[1200px] flex-1 flex-col gap-8 px-4 py-8 sm:px-10 sm:py-12">
-      <Wordmark size={24} />
+      <Monogram size={32} />
       <h1 className="h1">Admin</h1>
       <Suspense
         fallback={

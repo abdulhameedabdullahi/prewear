@@ -1,28 +1,6 @@
 import type { ReactNode } from "react";
 import { CheckIcon, ErrorIcon, InfoIcon, WarningIcon } from "./icons";
 
-/**
- * The PreWear wordmark: Playfair 500, italic W, tacking stitch under "Pre".
- * Set in live type for now; outline as SVG before launch (see the kit's Logo README).
- */
-export function Wordmark({ size = 28, onInk = false }: { size?: number; onInk?: boolean }) {
-  return (
-    <span className="inline-flex flex-col" style={{ gap: Math.max(4, Math.round(size * 0.14)) }}>
-      <span
-        className="font-display"
-        style={{ font: `500 ${size}px/1 var(--font-display)`, letterSpacing: "-0.01em" }}
-      >
-        Pre<span className="italic">W</span>ear
-      </span>
-      <span
-        aria-hidden="true"
-        className="pw-stitch"
-        style={{ width: Math.round(size * 1.64), color: onInk ? "var(--gold)" : "var(--accent)" }}
-      />
-    </span>
-  );
-}
-
 type Tone = "success" | "warning" | "error" | "info";
 const toneIcon = { success: CheckIcon, warning: WarningIcon, error: ErrorIcon, info: InfoIcon } as const;
 
