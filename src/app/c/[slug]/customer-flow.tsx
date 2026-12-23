@@ -16,6 +16,7 @@ import {
   LockIcon,
   MessageIcon,
   SendIcon,
+  TrashIcon,
 } from "@/components/pw/icons";
 
 export type PublicDesign = {
@@ -118,7 +119,17 @@ export function CustomerFlow(props: Props) {
       {step === "intro" && <Intro {...props} onStart={() => setStep("consent")} />}
       {step === "consent" && <Consent {...props} onDone={() => setStep("photo")} />}
       {step === "photo" && <PhotoStep {...props} onDone={startTryons} />}
-      {step === "gallery" && <Gallery {...props} tryons={tryons} setTryons={setTryons} />}
+      {step === "gallery" && (
+        <Gallery
+          {...props}
+          tryons={tryons}
+          setTryons={setTryons}
+          onReplacePhoto={() => {
+            setTryons({});
+            setStep("photo");
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -353,7 +364,12 @@ function Gallery({
   brand,
   depositPct,
   consent,
-}: Props & { tryons: Record<string, TryOnState>; setTryons: React.Dispatch<React.SetStateAction<Record<string, TryOnState>>> }) {
+  onReplacePhoto,
+}: Props & {
+  tryons: Record<string, TryOnState>;
+  setTryons: React.Dispatch<React.SetStateAction<Record<string, TryOnState>>>;
+  onReplacePhoto: () => void;
+}) {
   const [index, setIndex] = useState(0);
   const design = designs[index];
 
@@ -365,6 +381,7 @@ function Gallery({
     const pending = Object.entries(tryons).filter((e) => e[1].tryonId && (e[1].status === "pending" || needsUrl(e)));
     if (!pending.length) return;
     const delay = pending.every(needsUrl) ? 0 : 3000;
+    let cancelled = false; // the photo may be replaced while a check is in flight
     const timer = setTimeout(async () => {
       const updates = await Promise.all(
         pending.map(async ([designId, t]) => {
@@ -374,9 +391,12 @@ function Gallery({
           return [designId, t.status === "done" ? { ...t, status: "failed", error: "Your preview didn’t load. Refresh the page to try again." } : t] as const;
         }),
       );
-      setTryons((prev) => ({ ...prev, ...Object.fromEntries(updates) }));
+      if (!cancelled) setTryons((prev) => ({ ...prev, ...Object.fromEntries(updates) }));
     }, delay);
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [tryons, setTryons]);
 
   const roomItems: RoomItem[] = designs.map((d) => ({
@@ -408,6 +428,7 @@ function Gallery({
           onNext={index < designs.length - 1 ? () => setIndex(index + 1) : undefined}
         />
       )}
+      <ReplacePhoto slug={slug} onReplaced={onReplacePhoto} />
       {designerWhatsapp && (
         <a
           className="pw-btn pw-btn--tertiary self-center"
@@ -417,6 +438,57 @@ function Gallery({
         </a>
       )}
     </section>
+  );
+}
+
+/**
+ * Swap in a different photo: deletes the current photo and every preview made from it, then goes
+ * back to the upload step. Asks first, because the deletion can't be undone.
+ */
+function ReplacePhoto({ slug, onReplaced }: { slug: string; onReplaced: () => void }) {
+  const [state, setState] = useState<"idle" | "confirm" | "busy" | "error">("idle");
+
+  async function replace() {
+    setState("busy");
+    const { ok } = await api(`/api/c/${slug}/photo`, { method: "DELETE" });
+    if (!ok) return setState("error");
+    onReplaced();
+  }
+
+  if (state === "idle") {
+    return (
+      <button className="pw-btn pw-btn--tertiary self-center" onClick={() => setState("confirm")}>
+        <CameraIcon /> Use a different photo
+      </button>
+    );
+  }
+  return (
+    <div className="pw-card">
+      <div className="pw-card__body gap-3! p-5!">
+        <p className="body">
+          We’ll delete this photo and every preview made from it, then you can add a new one. This can’t be undone.
+        </p>
+        {state === "error" && (
+          <Alert tone="error" title="Your photo wasn’t deleted">
+            <p>Nothing was removed. Check your connection and try again.</p>
+          </Alert>
+        )}
+        <div className="grid grid-cols-2 gap-2">
+          <button className="pw-btn pw-btn--secondary" onClick={() => setState("idle")} disabled={state === "busy"}>
+            Keep this photo
+          </button>
+          <button
+            className="pw-btn pw-btn--destructive"
+            onClick={replace}
+            disabled={state === "busy"}
+            aria-busy={state === "busy"}
+          >
+            {state === "busy" ? <Loader /> : <TrashIcon />}
+            Delete and replace
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 
