@@ -1,9 +1,10 @@
 import "server-only";
-import { adminClient, BUCKETS, signedUrl } from "@/lib/supabase/admin";
-import { provider } from "@/lib/tryon/provider";
+import { adminClient, BUCKETS } from "@/lib/supabase/admin";
+import { logTryon, provider, providerFor, type ImageFile, type TryOnProvider } from "@/lib/tryon/provider";
 import { assertCanSpend } from "@/lib/tryon/credit-guard";
 import { toWatermarkedWebp } from "@/lib/images";
 import { HttpError } from "@/lib/http";
+import { sniffImage } from "@/lib/images";
 import type { Campaign, Design } from "@/lib/campaigns";
 
 export type TryOnRow = {
@@ -20,8 +21,28 @@ export type TryOnRow = {
 
 type Photo = { id: string; shopper_id: string; storage_path: string; sha256: string };
 
-/** Clothsy has to fetch the photo, so give it a little longer than the browser-facing TTL. */
-const PROVIDER_URL_TTL = 30 * 60;
+/** Read a stored image as bytes. The provider gets the bytes, never a link into our storage. */
+export async function downloadImage(bucket: string, path: string): Promise<ImageFile> {
+  const { data, error } = await adminClient().storage.from(bucket).download(path);
+  if (error || !data) throw new HttpError(502, "Could not read a stored image", "STORAGE_READ");
+  const bytes = Buffer.from(await data.arrayBuffer());
+  const contentType = sniffImage(bytes);
+  if (!contentType) throw new HttpError(422, "A stored image is not a JPEG or PNG", "UNSUPPORTED");
+  return { bytes, contentType };
+}
+
+/** Per request: download and upload the shopper's photo at most once, however many designs. */
+type Shared = { person(): Promise<ImageFile>; personImageId(p: TryOnProvider): Promise<string> };
+
+function shared(photo: Photo): Shared {
+  let person: Promise<ImageFile> | undefined;
+  let personImageId: Promise<string> | undefined;
+  const get = () => (person ??= downloadImage(BUCKETS.photos, photo.storage_path));
+  return {
+    person: get,
+    personImageId: (p) => (personImageId ??= get().then((img) => p.upload(img, "person"))),
+  };
+}
 
 async function findCached(photoHash: string, designId: string) {
   const { data } = await adminClient()
@@ -34,7 +55,7 @@ async function findCached(photoHash: string, designId: string) {
   return data;
 }
 
-async function startOne(campaign: Campaign, design: Design, photo: Photo): Promise<TryOnRow> {
+async function startOne(campaign: Campaign, design: Design, photo: Photo, ctx: Shared, p: TryOnProvider): Promise<TryOnRow> {
   const db = adminClient();
 
   // F11 cache: never re-run a finished (or running) pair.
@@ -57,16 +78,9 @@ async function startOne(campaign: Campaign, design: Design, photo: Photo): Promi
   }
 
   try {
-    const [personUrl, garmentUrl] = await Promise.all([
-      signedUrl(BUCKETS.photos, photo.storage_path, PROVIDER_URL_TTL),
-      signedUrl(BUCKETS.garments, design.garment_image_path, PROVIDER_URL_TTL),
-    ]);
-    const created = await provider().create({
-      personUrl,
-      garmentUrl,
-      title: design.title,
-      idempotencyKey: row.id,
-    });
+    const garment = await downloadImage(BUCKETS.garments, design.garment_image_path);
+    const [personImageId, garmentImageId] = await Promise.all([ctx.personImageId(p), p.upload(garment, "garment")]);
+    const created = await p.create({ personImageId, garmentImageId, title: design.title, idempotencyKey: row.id });
     await db.from("tryons").update({ clothsy_id: created.id } as never).eq("id", row.id);
     return { ...row, clothsy_id: created.id };
   } catch (err) {
@@ -78,7 +92,15 @@ async function startOne(campaign: Campaign, design: Design, photo: Photo): Promi
 
 /** Start try-ons for every design in parallel. A failure on one never blocks the others. */
 export async function startTryons(campaign: Campaign, designs: Design[], photo: Photo) {
-  const results = await Promise.allSettled(designs.map((d) => startOne(campaign, d, photo)));
+  const p = provider();
+  // The mock returns the garment as the "result": in production that would look like a broken
+  // try-on, so only the seeded demo may use it there.
+  if (p.name === "mock" && process.env.NODE_ENV === "production" && !campaign.is_demo) {
+    logTryon("refused", { reason: "MOCK_IN_PRODUCTION", campaignId: campaign.id });
+    throw new HttpError(503, "Live try-ons aren’t switched on yet. Please try again later.", "MOCK_IN_PRODUCTION");
+  }
+  const ctx = shared(photo);
+  const results = await Promise.allSettled(designs.map((d) => startOne(campaign, d, photo, ctx, p)));
   return results.map((r, i) =>
     r.status === "fulfilled"
       ? { designId: designs[i].id, tryonId: r.value.id, status: r.value.status }
@@ -99,7 +121,8 @@ export async function refreshTryon(id: string) {
   if (!row) throw new HttpError(404, "Try-on not found", "NOT_FOUND");
   if (row.status !== "pending" || !row.clothsy_id) return row;
 
-  const remote = await provider().retrieve(row.clothsy_id);
+  const p = providerFor(row.clothsy_id);
+  const remote = await p.retrieve(row.clothsy_id);
   if (remote.status === "pending") return row;
 
   const finishedAt = new Date();
@@ -112,7 +135,7 @@ export async function refreshTryon(id: string) {
       .update({ status: "failed", error: remote.message ?? "Try-on failed", latency_ms: latency, finished_at: finishedAt.toISOString() } as never)
       .eq("id", id)
       .eq("status", "pending");
-    console.info("[tryon]", { id, status: "failed", latency });
+    logTryon("finished", { id, provider: p.name, status: "failed", latency });
     return { ...row, status: "failed" as const, error: remote.message ?? "Try-on failed" };
   }
 
@@ -131,9 +154,9 @@ export async function refreshTryon(id: string) {
     .eq("id", id)
     .eq("status", "pending")
     .select("id");
-  if (updated && updated.length > 0 && provider().name === "clothsy") {
+  if (updated && updated.length > 0 && p.name === "clothsy") {
     await db.from("credit_ledger").insert({ tryon_id: id, credits: 1, reason: "tryon.success" } as never);
   }
-  console.info("[tryon]", { id, status: "done", latency, provider: provider().name });
+  logTryon("finished", { id, provider: p.name, status: "done", latency });
   return { ...row, status: "done" as const, result_path: resultPath };
 }
