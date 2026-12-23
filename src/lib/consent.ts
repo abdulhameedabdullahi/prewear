@@ -1,5 +1,12 @@
 export const CONSENT_TEXT_VERSION = "2026-12-18.v1";
 
+/**
+ * Consent version the seed script stores for the demo's sample models (signed model releases).
+ * Their photos are kept when a demo campaign's visitor photos are deleted. Keep in step with
+ * scripts/seed-demo.mjs.
+ */
+export const DEMO_MODEL_RELEASE = "demo-model-release";
+
 export function deletionDate(closesAt: string | Date, retentionDays: number) {
   const d = new Date(closesAt);
   d.setDate(d.getDate() + retentionDays);

@@ -60,7 +60,34 @@ if (created.error) {
 }
 await db.from("designers").upsert({ id: userId, email, brand_name: manifest.brand, whatsapp_number: manifest.whatsapp ?? null });
 
-// 2. Fresh demo campaign
+// 2. Fresh demo campaign. Deleting the old one cascades its rows but not its storage files,
+// so remove visitor photos, try-on results and garment images first.
+const old = must(await db.from("campaigns").select("id, designer_id").eq("slug", "demo").maybeSingle());
+if (old) {
+  const removeAll = async (bucket, paths) => {
+    const unique = [...new Set(paths.filter(Boolean))];
+    for (let i = 0; i < unique.length; i += 100) must(await db.storage.from(bucket).remove(unique.slice(i, i + 100)));
+    return unique.length;
+  };
+  const inChunks = async (ids, fn) => {
+    const out = [];
+    for (let i = 0; i < ids.length; i += 100) out.push(...must(await fn(ids.slice(i, i + 100))));
+    return out;
+  };
+  const shopperIds = must(await db.from("shoppers").select("id").eq("campaign_id", old.id)).map((s) => s.id);
+  const photos = await inChunks(shopperIds, (ids) => db.from("photos").select("id, storage_path").in("shopper_id", ids));
+  const results = await inChunks(
+    photos.map((p) => p.id),
+    (ids) => db.from("tryons").select("result_path").in("photo_id", ids).not("result_path", "is", null),
+  );
+  const garments = must(await db.storage.from("garments").list(`${old.designer_id}/${old.id}`, { limit: 1000 }));
+  const n = {
+    photos: await removeAll("shopper-photos", photos.map((p) => p.storage_path)),
+    results: await removeAll("tryon-results", results.map((r) => r.result_path)),
+    garments: await removeAll("garments", garments.map((f) => `${old.designer_id}/${old.id}/${f.name}`)),
+  };
+  console.log(`Removed the previous demo's files: ${n.photos} photos, ${n.results} previews, ${n.garments} garment images`);
+}
 await db.from("campaigns").delete().eq("slug", "demo");
 const campaign = must(
   await db
@@ -126,7 +153,7 @@ for (const model of manifest.models) {
       .select()
       .single(),
   );
-  must(await db.from("consents").insert({ shopper_id: shopper.id, consent_text_version: "demo-model-release", age_confirmed: true }));
+  must(await db.from("consents").insert({ shopper_id: shopper.id, consent_text_version: "demo-model-release" /* DEMO_MODEL_RELEASE in src/lib/consent.ts */, age_confirmed: true }));
   const photoRow = must(
     await db.from("photos").insert({ shopper_id: shopper.id, storage_path: photoPath, sha256: hash }).select().single(),
   );
