@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { formatNaira } from "@/lib/format";
 import { PhotoError, preparePhoto } from "@/lib/client/resize";
+import { poseCheckPhoto, preloadPose } from "@/lib/client/pose";
 import { Alert, Loader } from "@/components/pw/brand";
 import { BottomSheet, FittingRoom, TryOnReveal, type RoomItem } from "@/components/pw/try-on";
 import {
@@ -247,8 +248,19 @@ function Consent({ slug, consent, onDone }: Props & { onDone: () => void }) {
 function PhotoStep({ slug, samples, consent, onDone }: Props & { onDone: () => void }) {
   const [problems, setProblems] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  // The in-browser body check: loads while the shopper reads this step. If it can't load,
+  // the server's checks still run and we say so.
+  const [bodyCheck, setBodyCheck] = useState<"loading" | "ready" | "unavailable">("loading");
   const cameraRef = useRef<HTMLInputElement>(null);
   const galleryRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let live = true;
+    preloadPose().then((ok) => live && setBodyCheck(ok ? "ready" : "unavailable"));
+    return () => {
+      live = false;
+    };
+  }, []);
 
   async function upload(file: File) {
     setProblems([]);
@@ -259,6 +271,11 @@ function PhotoStep({ slug, samples, consent, onDone }: Props & { onDone: () => v
       if (brightness < 45) local.push("The photo is too dark. Stand facing a window or a bright light.");
       if (height < width) local.push("Hold your phone upright so your whole body fits in the frame.");
       if (local.length) return setProblems(local);
+
+      // One person, shoulders and hips in view. A photo that fails isn't uploaded at all.
+      const pose = await poseCheckPhoto(blob);
+      if (pose.status === "retake") return setProblems([pose.message]);
+      if (pose.status === "unavailable") setBodyCheck("unavailable");
 
       const form = new FormData();
       form.set("photo", blob, "photo.jpg");
@@ -315,6 +332,11 @@ function PhotoStep({ slug, samples, consent, onDone }: Props & { onDone: () => v
         {busy && (
           <p role="status" className="body-sm flex items-center gap-2 text-muted">
             <Loader /> Checking your photo…
+          </p>
+        )}
+        {bodyCheck === "unavailable" && (
+          <p className="body-sm text-muted">
+            The body check couldn’t load on this device, so we’ll check your photo on our server instead.
           </p>
         )}
       </div>
