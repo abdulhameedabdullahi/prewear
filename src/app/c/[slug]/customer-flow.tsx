@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { formatNaira } from "@/lib/format";
 import { PhotoError, preparePhoto } from "@/lib/client/resize";
-import { poseCheckPhoto, preloadPose } from "@/lib/client/pose";
+import { poseCheckPhoto, poseCheckResult, preloadPose } from "@/lib/client/pose";
+import { SUSPECT_MESSAGE } from "@/lib/tryon/messages";
 import { Alert, Loader } from "@/components/pw/brand";
 import { BottomSheet, FittingRoom, TryOnReveal, type RoomItem } from "@/components/pw/try-on";
 import {
@@ -48,7 +49,14 @@ type Props = {
 };
 
 type Step = "intro" | "consent" | "photo" | "gallery";
-type TryOnState = { tryonId: string | null; status: "pending" | "done" | "failed"; resultUrl?: string | null; error?: string | null };
+type TryOnState = {
+  tryonId: string | null;
+  status: "pending" | "done" | "failed" | "suspect";
+  resultUrl?: string | null;
+  error?: string | null;
+  /** From the mock provider: shown with a MOCK PREVIEW label. */
+  mock?: boolean;
+};
 
 const api = async (url: string, init?: RequestInit) => {
   const res = await fetch(url, { cache: "no-store", ...init });
@@ -408,7 +416,7 @@ function Gallery({
       const updates = await Promise.all(
         pending.map(async ([designId, t]) => {
           const { ok, body } = await api(`/api/tryons/${t.tryonId}`);
-          if (ok) return [designId, { ...t, status: body.status, resultUrl: body.resultUrl, error: body.error }] as const;
+          if (ok) return [designId, { ...t, status: body.status, resultUrl: body.resultUrl, error: body.error, mock: body.mock }] as const;
           // A pending one just tries again next round; a finished one would loop, so stop and say so.
           return [designId, t.status === "done" ? { ...t, status: "failed", error: "Your preview didn’t load. Refresh the page to try again." } : t] as const;
         }),
@@ -424,7 +432,7 @@ function Gallery({
   const roomItems: RoomItem[] = designs.map((d) => ({
     id: d.id,
     title: d.title,
-    state: tryons[d.id]?.status === "done" ? "ready" : tryons[d.id]?.status === "failed" ? "failed" : "now",
+    state: tryons[d.id]?.status === "done" ? "ready" : ["failed", "suspect"].includes(tryons[d.id]?.status ?? "") ? "failed" : "now",
   }));
   const ready = roomItems.filter((r) => r.state === "ready").length;
 
@@ -568,6 +576,35 @@ function DesignCard({
   const [error, setError] = useState("");
 
   const done = tryon?.status === "done" && tryon.resultUrl;
+
+  // Before revealing a real result, look for a person in it (MediaPipe in the browser; waits at
+  // most 4 s, and shows the result if the check can't run). Keyed by URL, set only once the
+  // check answers. Mock results are the garment image by design, so they skip this.
+  const [personCheck, setPersonCheck] = useState<Record<string, "passed" | "failed">>({});
+  const resultUrl = done ? tryon.resultUrl! : null;
+  const needsCheck = !!resultUrl && !tryon?.mock && !personCheck[resultUrl];
+  useEffect(() => {
+    if (!needsCheck || !resultUrl || !tryon?.tryonId) return;
+    let live = true;
+    const tryonId = tryon.tryonId;
+    poseCheckResult(resultUrl).then((found) => {
+      if (!live) return;
+      setPersonCheck((prev) => ({ ...prev, [resultUrl]: found === false ? "failed" : "passed" }));
+      if (found !== null) {
+        api(`/api/tryons/${tryonId}/check`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ personFound: found }),
+        });
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, [needsCheck, resultUrl, tryon?.tryonId]);
+  const checking = needsCheck;
+  const suspect = tryon?.status === "suspect" || (!!resultUrl && personCheck[resultUrl] === "failed");
+  const ready = done && !checking && !suspect;
   const measurements = custom
     ? { bust: Number(m.bust), waist: Number(m.waist), hip: Number(m.hip), length: Number(m.length) }
     : undefined;
@@ -612,7 +649,7 @@ function DesignCard({
   return (
     <article className="flex flex-col gap-4">
       <div className="flex items-center justify-between">
-        {done ? (
+        {ready ? (
           <span className="overline text-accent">Your look is ready</span>
         ) : (
           <span className="overline text-muted">{design.label}</span>
@@ -622,8 +659,26 @@ function DesignCard({
         </span>
       </div>
 
-      {done ? (
-        <TryOnReveal resultUrl={tryon.resultUrl!} garmentUrl={design.garmentUrl} designTitle={design.title} />
+      {suspect ? (
+        <>
+          <Alert tone="error" title={SUSPECT_MESSAGE}>
+            <p>Use a different photo below: just you, standing, in good light.</p>
+          </Alert>
+          {design.garmentUrl && (
+            <div className="pw-figure pw-weave overflow-hidden rounded-lg">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={design.garmentUrl} alt={`${design.title}, the designer’s photo`} className="absolute inset-0 size-full object-cover" />
+            </div>
+          )}
+        </>
+      ) : ready ? (
+        <TryOnReveal resultUrl={tryon.resultUrl!} garmentUrl={design.garmentUrl} designTitle={design.title} mock={tryon.mock} />
+      ) : done && checking ? (
+        <div className="pw-figure pw-figure--34 pw-weave flex items-center justify-center overflow-hidden rounded-lg">
+          <p role="status" className="body-sm flex items-center gap-2 text-muted">
+            <Loader /> Checking your preview…
+          </p>
+        </div>
       ) : tryon?.status === "failed" ? (
         <>
           <Alert tone="error" title="This preview didn’t work">

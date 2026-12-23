@@ -1,35 +1,19 @@
-import { handle, HttpError, json } from "@/lib/http";
-import { adminClient, BUCKETS, signedUrl } from "@/lib/supabase/admin";
-import { refreshTryon } from "@/lib/tryon/pipeline";
-import { currentShopperId } from "@/lib/shopper-session";
+import { handle, json } from "@/lib/http";
+import { BUCKETS, signedUrl } from "@/lib/supabase/admin";
+import { refreshTryon, SUSPECT_MESSAGE } from "@/lib/tryon/pipeline";
+import { isMockJob } from "@/lib/tryon/provider";
+import { shopperForTryon } from "@/lib/tryon/ownership";
 import { rateLimit } from "@/lib/rate-limit";
 
 export const maxDuration = 30;
 
-type Owner = { photo_hash: string; designs: { campaign_id: string } };
-
-/** Browser polls every 3 s. Returns status and a 10-minute signed URL once done. */
+/**
+ * Browser polls every 3 s. Returns status and a 10-minute signed URL once done. A suspect result
+ * (failed our checks) never gets a URL: the shopper sees SUSPECT_MESSAGE instead.
+ */
 export const GET = handle(async (_req: Request, ctx: RouteContext<"/api/tryons/[id]">) => {
   const { id } = await ctx.params;
-  const db = adminClient();
-
-  // Ownership: the shopper in this cookie must hold a live photo with the same hash.
-  // (Cached results are shared by hash, so this also covers demo sample models.)
-  const { data: owner } = await db
-    .from("tryons")
-    .select("photo_hash, designs!inner(campaign_id)")
-    .eq("id", id)
-    .maybeSingle<Owner>();
-  if (!owner) throw new HttpError(404, "Try-on not found", "NOT_FOUND");
-  const shopperId = await currentShopperId(owner.designs.campaign_id);
-  if (!shopperId) throw new HttpError(404, "Try-on not found", "NOT_FOUND");
-  const { count } = await db
-    .from("photos")
-    .select("id", { count: "exact", head: true })
-    .eq("shopper_id", shopperId)
-    .eq("sha256", owner.photo_hash)
-    .is("deleted_at", null);
-  if (!count) throw new HttpError(404, "Try-on not found", "NOT_FOUND");
+  const shopperId = await shopperForTryon(id);
   rateLimit(`poll:${shopperId}`, 60, 60_000);
 
   const row = await refreshTryon(id);
@@ -41,7 +25,8 @@ export const GET = handle(async (_req: Request, ctx: RouteContext<"/api/tryons/[
       designId: row.design_id,
       status: row.status,
       resultUrl,
-      error: row.status === "failed" ? row.error : null,
+      mock: isMockJob(row.clothsy_id),
+      error: row.status === "failed" ? row.error : row.status === "suspect" ? SUSPECT_MESSAGE : null,
     },
     { headers: { "Cache-Control": "no-store" } },
   );

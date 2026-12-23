@@ -97,10 +97,13 @@ export function TryOnReveal({
   resultUrl,
   garmentUrl,
   designTitle,
+  mock = false,
 }: {
   resultUrl: string;
   garmentUrl: string | null;
   designTitle: string;
+  /** From the mock provider (the garment image, not a try-on): always labelled as such. */
+  mock?: boolean;
 }) {
   const [view, setView] = useState<"you" | "design">("you");
   const [loaded, setLoaded] = useState(false);
@@ -129,6 +132,7 @@ export function TryOnReveal({
                 <i />
                 AI-generated preview
               </span>
+              {mock && <span className="pw-badge pw-badge--warning absolute top-3 right-3">MOCK PREVIEW</span>}
             </>
           )}
         </div>

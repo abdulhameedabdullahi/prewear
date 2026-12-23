@@ -5,7 +5,8 @@ import { assertCanSpend } from "@/lib/tryon/credit-guard";
 import { toWatermarkedWebp } from "@/lib/images";
 import { HttpError } from "@/lib/http";
 import { sniffImage } from "@/lib/images";
-import { checkTryonInputs } from "@/lib/tryon/checks";
+import { checkTryonInputs, verifyResult, type Metrics, type ResultReport } from "@/lib/tryon/checks";
+import type { ProviderName } from "@/lib/tryon/provider";
 import type { Campaign, Design } from "@/lib/campaigns";
 
 export type TryOnRow = {
@@ -14,11 +15,24 @@ export type TryOnRow = {
   photo_hash: string;
   design_id: string;
   clothsy_id: string | null;
-  status: "pending" | "done" | "failed";
+  status: "pending" | "done" | "failed" | "suspect";
   result_path: string | null;
   error: string | null;
+  latency_ms: number | null;
+  checks: TryonChecks | null;
   created_at: string;
 };
+
+/** tryons.checks: what we measured going in, coming out, and what the shopper's browser saw. */
+export type TryonChecks = {
+  version: 1;
+  provider: ProviderName;
+  input?: Metrics;
+  result?: ResultReport;
+  browser?: { personFound: boolean; at: string };
+};
+
+export { SUSPECT_MESSAGE } from "@/lib/tryon/messages";
 
 type Photo = { id: string; shopper_id: string; storage_path: string; sha256: string };
 
@@ -89,7 +103,13 @@ async function startOne(campaign: Campaign, design: Design, photo: Photo, ctx: S
 
   const { data: row, error } = await db
     .from("tryons")
-    .insert({ photo_id: photo.id, photo_hash: photo.sha256, design_id: design.id, status: "pending" } as never)
+    .insert({
+      photo_id: photo.id,
+      photo_hash: photo.sha256,
+      design_id: design.id,
+      status: "pending",
+      checks: { version: 1, provider: p.name, input: inputs.metrics } satisfies TryonChecks,
+    } as never)
     .select("*")
     .single<TryOnRow>();
   if (error) {
@@ -135,6 +155,22 @@ export async function startTryons(campaign: Campaign, designs: Design[], photo: 
   );
 }
 
+/**
+ * The garment and the shopper photo a result is compared with. Either may be gone (photo deleted
+ * meanwhile): the comparison is then skipped, not failed.
+ */
+async function referenceImages(row: TryOnRow): Promise<{ garment?: Buffer; person?: Buffer }> {
+  const db = adminClient();
+  const [{ data: photo }, { data: design }] = await Promise.all([
+    db.from("photos").select("storage_path").eq("id", row.photo_id).is("deleted_at", null).maybeSingle<{ storage_path: string }>(),
+    db.from("designs").select("garment_image_path").eq("id", row.design_id).maybeSingle<{ garment_image_path: string | null }>(),
+  ]);
+  const read = (bucket: string, path?: string | null) =>
+    path ? downloadImage(bucket, path).then((img) => img.bytes, () => undefined) : Promise.resolve(undefined);
+  const [person, garment] = await Promise.all([read(BUCKETS.photos, photo?.storage_path), read(BUCKETS.garments, design?.garment_image_path)]);
+  return { person, garment };
+}
+
 /** Poll once. Only talks to the provider while the row is pending. */
 export async function refreshTryon(id: string) {
   const db = adminClient();
@@ -163,21 +199,51 @@ export async function refreshTryon(id: string) {
   // Result URLs last 24 h: copy into private storage right away.
   const res = await fetch(remote.resultUrl);
   if (!res.ok) throw new HttpError(502, "Could not download the try-on result", "RESULT_FETCH");
-  const webp = await toWatermarkedWebp(Buffer.from(await res.arrayBuffer()));
+  const raw = Buffer.from(await res.arrayBuffer());
+
+  // "success" from the API isn't proof: check the bytes as received before anyone sees them.
+  // The mock returns the garment by design, so its report is kept but never marks it suspect
+  // (every mock result is labelled MOCK PREVIEW instead).
+  const report = await verifyResult(raw, await referenceImages(row));
+  const status = report.ok || p.name === "mock" ? ("done" as const) : ("suspect" as const);
+
+  // Stored even when suspect, so the admin page can show what went wrong. Never shown to the shopper.
+  const webp = await toWatermarkedWebp(raw);
   const resultPath = `${row.photo_id}/${row.design_id}.webp`;
   const up = await db.storage.from(BUCKETS.results).upload(resultPath, webp, { contentType: "image/webp", upsert: true });
   if (up.error) throw up.error;
 
+  const checks: TryonChecks = { ...(row.checks ?? { version: 1, provider: p.name }), result: report };
   // Conditional update so two concurrent polls can't both charge the ledger.
   const { data: updated } = await db
     .from("tryons")
-    .update({ status: "done", result_path: resultPath, latency_ms: latency, finished_at: finishedAt.toISOString() } as never)
+    .update({
+      status,
+      result_path: resultPath,
+      error: status === "suspect" ? report.reasons.join(", ") : null,
+      checks,
+      latency_ms: latency,
+      finished_at: finishedAt.toISOString(),
+    } as never)
     .eq("id", id)
     .eq("status", "pending")
     .select("id");
   if (updated && updated.length > 0 && p.name === "clothsy") {
-    await db.from("credit_ledger").insert({ tryon_id: id, credits: 1, reason: "tryon.success" } as never);
+    // Clothsy charged either way. "tryon.suspect" still counts towards the campaign and global
+    // limits, but not the shopper's own cap (see credit-guard): a bad result isn't their fault.
+    await db
+      .from("credit_ledger")
+      .insert({ tryon_id: id, credits: 1, reason: status === "suspect" ? "tryon.suspect" : "tryon.success" } as never);
   }
-  logTryon("finished", { id, provider: p.name, status: "done", latency });
-  return { ...row, status: "done" as const, result_path: resultPath };
+  logTryon("finished", {
+    id,
+    provider: p.name,
+    status,
+    latency,
+    reasons: report.reasons,
+    distanceToGarment: report.distanceToGarment,
+    distanceToPerson: report.distanceToPerson,
+    aiLabel: report.aiLabel.found,
+  });
+  return { ...row, status, result_path: resultPath, error: status === "suspect" ? report.reasons.join(", ") : null, checks };
 }

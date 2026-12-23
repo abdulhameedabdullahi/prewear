@@ -28,9 +28,12 @@ export async function normaliseGarment(buf: Buffer) {
   return sharp(buf).rotate().resize({ width: 1280, height: 1280, fit: "inside", withoutEnlargement: true }).jpeg({ quality: 85 }).toBuffer();
 }
 
-/** Small WebP with an "AI-generated preview" mark (≤ 250 KB target). */
+/**
+ * Small WebP with an "AI-generated preview" mark (≤ 250 KB target). Keeps the result's XMP,
+ * where Clothsy puts its machine-readable AI label; sharp drops all other metadata.
+ */
 export async function toWatermarkedWebp(buf: Buffer) {
-  const base = sharp(buf).resize({ width: 768, height: 1152, fit: "inside", withoutEnlargement: true });
+  const base = sharp(buf).keepXmp().resize({ width: 768, height: 1152, fit: "inside", withoutEnlargement: true });
   const { width = 768, height = 1152 } = await base.clone().toBuffer({ resolveWithObject: true }).then((r) => r.info);
   const label = Buffer.from(
     `<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">

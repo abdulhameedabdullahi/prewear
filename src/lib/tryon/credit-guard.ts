@@ -28,10 +28,12 @@ async function spentOrRunning(scope: { shopperId: string } | { campaignId: strin
             .select("id, photos!inner(shopper_id)", { count: "exact", head: true })
             .eq("photos.shopper_id", scope.shopperId)
             .eq("status", "pending"),
+          // A suspect result (our checks rejected it) was charged, but not to the shopper's cap.
           db
             .from("credit_ledger")
             .select("id, tryons!inner(photos!inner(shopper_id))", { count: "exact", head: true })
-            .eq("tryons.photos.shopper_id", scope.shopperId),
+            .eq("tryons.photos.shopper_id", scope.shopperId)
+            .eq("reason", "tryon.success"),
         ])
       : await Promise.all([
           db
