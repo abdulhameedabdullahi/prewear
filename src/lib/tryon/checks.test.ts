@@ -178,7 +178,7 @@ describe("checkGarmentPhoto", () => {
     const r = await checkGarmentPhoto(await garment({ scale: 0.8 }));
     assert.deepEqual(codes(r), []);
     assert.equal(r.metrics.plainBackground, true);
-    assert.ok(Number(r.metrics.coverage) >= THRESHOLDS.garmentMinCoverage);
+    assert.ok(Number(r.metrics.coverage) >= THRESHOLDS.garmentWarnCoverage);
   });
 
   it("refuses a tiny garment in a big empty frame", async () => {
@@ -186,6 +186,15 @@ describe("checkGarmentPhoto", () => {
     assert.equal(r.ok, false);
     assert.deepEqual(codes(r), ["GARMENT_TOO_SMALL"]);
     assert.match(r.failures[0].message, /Crop closer/);
+  });
+
+  it("adds a loosely cropped garment with a tip, without blocking it", async () => {
+    const r = await checkGarmentPhoto(await garment({ scale: 0.65 }));
+    assert.equal(r.ok, true);
+    assert.deepEqual(codes(r), ["GARMENT_LOOSE_CROP"]);
+    assert.equal(r.failures[0].severity, "warn");
+    const coverage = Number(r.metrics.coverage);
+    assert.ok(coverage >= THRESHOLDS.garmentBlockCoverage && coverage < THRESHOLDS.garmentWarnCoverage, `coverage ${coverage}`);
   });
 
   it("refuses a landscape garment photo", async () => {

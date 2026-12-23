@@ -28,8 +28,15 @@ export const THRESHOLDS = {
   minSharpness: 60,
   /** Garments: height / width at least this ("portrait-ish"; square passes). */
   garmentMinAspect: 0.9,
-  /** Garments: share of the frame that differs from the corner (background) colour. */
-  garmentMinCoverage: 0.4,
+  /**
+   * Garments: share of the frame that differs from the corner (background) colour. Below the
+   * block level the garment is genuinely tiny: a dress spanning half the photo's width and height
+   * covers about 17%. Between the two we add the design with a tip to crop closer: a whole dress
+   * with its sleeves out covers only 35–45% (the demo buba and iro: 42%; a designer's clear
+   * photo at 37% was wrongly refused when 40% blocked), and pale fabric on a pale ground reads low.
+   */
+  garmentBlockCoverage: 0.2,
+  garmentWarnCoverage: 0.4,
   /** RGB distance from the background colour beyond which a pixel counts as garment. */
   garmentPixelDistance: 40,
   /** Background counts as plain when the four corners agree within this distance, each corner is this even inside. */
@@ -84,6 +91,7 @@ export type CheckCode =
   | "EXIF_PRESENT"
   | "GARMENT_NOT_PORTRAIT"
   | "GARMENT_TOO_SMALL"
+  | "GARMENT_LOOSE_CROP"
   | "GARMENT_BUSY_BACKGROUND"
   | "SAME_IMAGE";
 
@@ -195,11 +203,18 @@ export async function checkGarmentPhoto(buf: Buffer): Promise<CheckResult> {
         "Try-ons come out best when the garment is on a plain, light background. This one looks busy.",
       ),
     );
-  } else if (bg.coverage < THRESHOLDS.garmentMinCoverage) {
+  } else if (bg.coverage < THRESHOLDS.garmentBlockCoverage) {
     failures.push(
       block(
         "GARMENT_TOO_SMALL",
         `The garment fills only ${Math.round(bg.coverage * 100)}% of the photo. Crop closer so it fills most of the frame.`,
+      ),
+    );
+  } else if (bg.coverage < THRESHOLDS.garmentWarnCoverage) {
+    failures.push(
+      warn(
+        "GARMENT_LOOSE_CROP",
+        `The garment fills ${Math.round(bg.coverage * 100)}% of the photo. Try-ons come out best when it fills most of the frame, so crop closer if you can.`,
       ),
     );
   }
