@@ -129,6 +129,9 @@ export function provider(): TryOnProvider {
   return instance(activeProviderName());
 }
 
+/** A provider by name, e.g. to read Clothsy's credit balance while the mock is active. */
+export const providerNamed = (name: ProviderName) => instance(name);
+
 /** The provider that started a try-on: a mock job must never be polled at Clothsy, or the reverse. */
 export function providerFor(providerJobId: string): TryOnProvider {
   return instance(providerJobId.startsWith("mock_") ? "mock" : "clothsy");

@@ -2,33 +2,73 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { isAdmin, requireDesigner } from "@/lib/auth";
-import { adminClient } from "@/lib/supabase/admin";
+import { adminClient, BUCKETS, SIGNED_URL_TTL } from "@/lib/supabase/admin";
 import { creditsUsed } from "@/lib/tryon/credit-guard";
-import { env, isClothsyMock } from "@/lib/env";
-import { provider } from "@/lib/tryon/provider";
+import { env } from "@/lib/env";
+import { activeProviderName, isMockJob, providerNamed } from "@/lib/tryon/provider";
+import type { TryonChecks } from "@/lib/tryon/pipeline";
 import { Wordmark } from "@/components/pw/brand";
 
 export const metadata: Metadata = { title: "Admin" };
 
-/** Screen 16: credits used, try-on latency, errors. */
+type Row = {
+  id: string;
+  status: string;
+  latency_ms: number | null;
+  error: string | null;
+  created_at: string;
+  clothsy_id: string | null;
+  result_path: string | null;
+  checks: TryonChecks | null;
+  photos: { storage_path: string; deleted_at: string | null } | null;
+  designs: { title: string; garment_image_path: string | null } | null;
+};
+
+/** Signed URLs for many files in one call per bucket. Missing files simply get no URL. */
+async function signAll(bucket: string, paths: (string | null | undefined)[]) {
+  const unique = [...new Set(paths.filter((p): p is string => !!p))];
+  if (!unique.length) return new Map<string, string>();
+  const { data } = await adminClient().storage.from(bucket).createSignedUrls(unique, SIGNED_URL_TTL);
+  return new Map<string, string>((data ?? []).filter((d) => d.signedUrl && d.path).map((d) => [d.path!, d.signedUrl!]));
+}
+
+const statusBadge: Record<string, string> = {
+  done: "pw-badge--success",
+  failed: "pw-badge--error",
+  suspect: "pw-badge--warning",
+  pending: "pw-badge--neutral",
+};
+
+/** Screen 16: provider, credits, latency, and the last try-ons with their checks. */
 async function AdminStats() {
   const { user } = await requireDesigner();
   if (!isAdmin(user.email)) notFound();
 
   const db = adminClient();
+  const active = activeProviderName();
   const [used, remaining, { data: recent }] = await Promise.all([
     creditsUsed(),
-    provider().credits?.().catch(() => null) ?? Promise.resolve(null),
+    // Clothsy's balance whenever a key is set, even while the mock is active.
+    env().CLOTHSY_API_KEY ? providerNamed("clothsy").credits!().catch(() => null) : Promise.resolve(null),
     db
       .from("tryons")
-      .select("id, status, latency_ms, error, created_at")
+      .select(
+        "id, status, latency_ms, error, created_at, clothsy_id, result_path, checks, photos(storage_path, deleted_at), designs(title, garment_image_path)",
+      )
       .order("created_at", { ascending: false })
       .limit(50),
   ]);
-  const rows = (recent ?? []) as { id: string; status: string; latency_ms: number | null; error: string | null; created_at: string }[];
-  const latencies = rows.map((r) => r.latency_ms).filter((n): n is number => n != null).sort((a, b) => a - b);
+  const all = (recent ?? []) as unknown as Row[];
+  const latencies = all.map((r) => r.latency_ms).filter((n): n is number => n != null).sort((a, b) => a - b);
   const p50 = latencies[Math.floor(latencies.length / 2)];
   const p90 = latencies[Math.floor(latencies.length * 0.9)];
+
+  const rows = all.slice(0, 20);
+  const [persons, garments, results] = await Promise.all([
+    signAll(BUCKETS.photos, rows.map((r) => (r.photos?.deleted_at ? null : r.photos?.storage_path))),
+    signAll(BUCKETS.garments, rows.map((r) => r.designs?.garment_image_path)),
+    signAll(BUCKETS.results, rows.map((r) => r.result_path)),
+  ]);
 
   return (
     <div className="flex flex-col gap-6">
@@ -38,43 +78,111 @@ async function AdminStats() {
         <Stat label="Latency p50" value={p50 ? `${(p50 / 1000).toFixed(1)} s` : "–"} />
         <Stat label="Latency p90" value={p90 ? `${(p90 / 1000).toFixed(1)} s` : "–"} />
       </div>
-      <p className="body-sm flex items-center gap-2 text-muted">
-        Provider:
-        {isClothsyMock() ? (
-          <span className="pw-badge pw-badge--info">Mock, no credits spent</span>
-        ) : (
-          <span className="pw-badge pw-badge--neutral">Clothsy</span>
-        )}
-      </p>
+
+      <div className="pw-card">
+        <div className="pw-card__body gap-2! p-5!">
+          <span className="overline text-muted">Active provider for new try-ons</span>
+          <p className="body flex flex-wrap items-center gap-2">
+            {active === "mock" ? (
+              <>
+                <span className="pw-badge pw-badge--warning">MOCK</span>
+                Returns the garment image as the result. No credits spent.
+                {process.env.NODE_ENV === "production" && " Refused in production except on the demo campaign."}
+              </>
+            ) : (
+              <>
+                <span className="pw-badge pw-badge--success">Clothsy</span>
+                Real try-ons, 1 credit each.
+              </>
+            )}
+          </p>
+          <p className="body-sm text-muted">
+            Set by CLOTHSY_MOCK and CLOTHSY_API_KEY; read on every try-on, so a change applies without a restart.
+          </p>
+        </div>
+      </div>
+
+      <h2 className="h3">Last {rows.length} try-ons</h2>
       <div className="pw-card overflow-x-auto">
-        <table className="body-sm w-full text-left tabular-nums">
+        <table className="body-sm w-full text-left align-top tabular-nums">
           <thead>
             <tr className="text-muted">
               <th className="px-4 py-2 font-medium">When</th>
+              <th className="px-4 py-2 font-medium">Provider</th>
               <th className="px-4 py-2 font-medium">Status</th>
               <th className="px-4 py-2 font-medium">Latency</th>
-              <th className="px-4 py-2 font-medium">Error</th>
+              <th className="px-4 py-2 font-medium">Checks</th>
+              <th className="px-4 py-2 font-medium">Person · Garment · Result</th>
             </tr>
           </thead>
           <tbody>
-            {rows.map((r) => (
-              <tr key={r.id} className="border-t border-line">
-                <td className="px-4 py-2 whitespace-nowrap">{new Date(r.created_at).toLocaleString("en-NG")}</td>
-                <td className="px-4 py-2">
-                  <span
-                    className={`pw-badge ${r.status === "done" ? "pw-badge--success" : r.status === "failed" ? "pw-badge--error" : "pw-badge--neutral"}`}
-                  >
-                    {r.status}
-                  </span>
-                </td>
-                <td className="px-4 py-2">{r.latency_ms ? `${(r.latency_ms / 1000).toFixed(1)} s` : ""}</td>
-                <td className="px-4 py-2 text-error">{r.error}</td>
-              </tr>
-            ))}
+            {rows.map((r) => {
+              const mock = r.checks?.provider === "mock" || isMockJob(r.clothsy_id);
+              return (
+                <tr key={r.id} className="border-t border-line align-top">
+                  <td className="px-4 py-3 whitespace-nowrap">
+                    {new Date(r.created_at).toLocaleString("en-NG")}
+                    <div className="caption text-muted">{r.designs?.title}</div>
+                  </td>
+                  <td className="px-4 py-3">
+                    <span className={`pw-badge ${mock ? "pw-badge--warning" : "pw-badge--neutral"}`}>{mock ? "mock" : "clothsy"}</span>
+                  </td>
+                  <td className="px-4 py-3">
+                    <span className={`pw-badge ${statusBadge[r.status] ?? "pw-badge--neutral"}`}>{r.status}</span>
+                    {r.error && <div className="caption mt-1 max-w-48 text-error">{r.error}</div>}
+                  </td>
+                  <td className="px-4 py-3 whitespace-nowrap">{r.latency_ms ? `${(r.latency_ms / 1000).toFixed(1)} s` : ""}</td>
+                  <td className="px-4 py-3">
+                    <ChecksSummary checks={r.checks} />
+                  </td>
+                  <td className="px-4 py-3">
+                    <div className="flex gap-2">
+                      <Thumb url={persons.get(r.photos?.storage_path ?? "")} label={r.photos?.deleted_at ? "deleted" : "person"} />
+                      <Thumb url={garments.get(r.designs?.garment_image_path ?? "")} label="garment" />
+                      <Thumb url={results.get(r.result_path ?? "")} label="result" />
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
     </div>
+  );
+}
+
+/** One line per stage: inputs at start, the result report, what the shopper's browser saw. */
+function ChecksSummary({ checks }: { checks: TryonChecks | null }) {
+  if (!checks) return <span className="text-muted">No report (before checks existed)</span>;
+  const { input, result, browser } = checks;
+  return (
+    <ul className="caption flex min-w-56 flex-col gap-1">
+      {input && <li>Inputs passed · photo↔garment distance {String(input.distanceToGarment ?? "–")}</li>}
+      {result ? (
+        <li className={result.ok ? "" : "text-error"}>
+          {result.ok ? "Result verified" : result.reasons.join(", ")} · Δgarment {result.distanceToGarment ?? "–"} · Δperson{" "}
+          {result.distanceToPerson ?? "–"} · σ {result.stdev ?? "–"} · AI label {result.aiLabel.found ? "found" : "missing"}
+        </li>
+      ) : (
+        <li className="text-muted">No result yet</li>
+      )}
+      {browser && <li className={browser.personFound ? "" : "text-error"}>Browser: {browser.personFound ? "person found" : "no person"}</li>}
+    </ul>
+  );
+}
+
+function Thumb({ url, label }: { url?: string; label: string }) {
+  return (
+    <figure className="flex w-16 flex-col items-center gap-1">
+      {url ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={url} alt={label} referrerPolicy="no-referrer" className="h-20 w-16 rounded-sm border border-line object-cover" />
+      ) : (
+        <div className="h-20 w-16 rounded-sm border border-dashed border-line" aria-hidden="true" />
+      )}
+      <figcaption className="caption text-muted">{label}</figcaption>
+    </figure>
   );
 }
 
