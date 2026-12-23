@@ -10,6 +10,7 @@ const withCommas = (digits: string) => (digits ? Number(digits).toLocaleString("
 export function AddDesignForm({ campaignId, primary }: { campaignId: string; primary?: boolean }) {
   const router = useRouter();
   const [error, setError] = useState("");
+  const [warnings, setWarnings] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [price, setPrice] = useState("");
   const [fileName, setFileName] = useState("");
@@ -21,9 +22,12 @@ export function AddDesignForm({ campaignId, primary }: { campaignId: string; pri
     data.set("priceNgn", price.replace(/\D/g, ""));
     setBusy(true);
     setError("");
+    setWarnings([]);
     const res = await fetch(`/api/campaigns/${campaignId}/designs`, { method: "POST", body: data });
     setBusy(false);
-    if (!res.ok) return setError((await res.json()).error ?? "Check the fields and try again.");
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) return setError(body.error ?? "Check the fields and try again.");
+    setWarnings(body.warnings ?? []);
     form.reset();
     setPrice("");
     setFileName("");
@@ -100,6 +104,13 @@ export function AddDesignForm({ campaignId, primary }: { campaignId: string; pri
           <input name="allowsCustom" type="checkbox" />
           <span>Accept custom measurements (made to measure)</span>
         </label>
+        {warnings.length > 0 && (
+          <Alert tone="warning" title="Design added, with a tip">
+            {warnings.map((w) => (
+              <p key={w}>{w}</p>
+            ))}
+          </Alert>
+        )}
         {error && (
           <Alert tone="error" title="The design wasn’t added">
             <p>{error}</p>

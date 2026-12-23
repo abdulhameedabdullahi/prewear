@@ -1,0 +1,409 @@
+/**
+ * Checks on every image that goes into or comes out of a try-on, so we never rely on the API
+ * blindly. Pure functions over image bytes (sharp only, no app imports), so they run in unit
+ * tests and in scripts/tryon-smoke.mjs as well as on the server.
+ *
+ * Each failed check gives a code and a plain-English message the shopper or designer can act on.
+ * "block" stops the upload or try-on before any credit is spent; "warn" is advice only.
+ */
+import sharp, { type Metadata } from "sharp";
+
+/** Every threshold in one place. Change them here; the tests read them from here too. */
+export const THRESHOLDS = {
+  /** Clothsy's upload limit. Our resize keeps photos far below it. */
+  maxBytes: 4 * 1024 * 1024,
+  /** Short side in px. Smaller and the try-on comes out soft. */
+  minShortSide: 512,
+  /** Mean luminance, 0–255 (sharp greyscale, Rec. 601). Below: too dark. Above: washed out. */
+  minLuminance: 45,
+  maxLuminance: 235,
+  /**
+   * Variance of the Laplacian (a sharpness measure: edges give large values, blur gives small
+   * ones), measured on a greyscale copy scaled to 512 px on its long side so the number doesn't
+   * depend on resolution. Measured on the three demo garment photos (2026-12-23): sharp, they
+   * score 1,045–9,576; with a Gaussian blur of σ 4 px at full size, 24–112; σ 6 px (clearly
+   * soft), 11–39; σ 8 px, 5–11. 60 rejects visibly blurred photos and leaves a wide margin
+   * below sharp ones. Person photos have less fine texture than fabric: tune with real uploads.
+   */
+  minSharpness: 60,
+  /** Garments: height / width at least this ("portrait-ish"; square passes). */
+  garmentMinAspect: 0.9,
+  /** Garments: share of the frame that differs from the corner (background) colour. */
+  garmentMinCoverage: 0.4,
+  /** RGB distance from the background colour beyond which a pixel counts as garment. */
+  garmentPixelDistance: 40,
+  /** Background counts as plain when the four corners agree within this distance, each corner is this even inside. */
+  plainCornerSpread: 30,
+  plainCornerNoise: 18,
+  /**
+   * dHash: a pixel pair sets its bit only when the left pixel is brighter by more than this many
+   * grey levels. Without it, flat backgrounds (two pixels at 241) flip bits on any re-encode: a
+   * WebP copy of a plain-background garment landed 10–14 bits from the original. With 6, every
+   * copy we tried lands within 9 and different garments stay 16+ apart (measured below).
+   */
+  dHashDeadZone: 6,
+  /**
+   * dHash Hamming distance (0–64) at or below which the shopper photo and the garment are the
+   * same picture. Measured on the three demo garments (2026-12-23): JPEG re-encodes of the same
+   * photo land 0–2 bits away (the browser sends shopper photos as JPEG); WebP or resized copies
+   * 4–9; the three different garments 16–20 apart. 6 catches the same file re-uploaded.
+   */
+  sameImageDistance: 6,
+  /**
+   * dHash distance at or below which a result is "basically" the garment or the unchanged
+   * shopper photo. Every copy measured above (WebP, resized, watermarked) is within 9; different
+   * garments are 16+ apart; unrelated photos average about 32. Start value: tune with the smoke
+   * test, especially against the person photo (a try-on keeps the person's pose and background).
+   */
+  resultSameDistance: 10,
+  /** Results: short side at least this, long side at most this, in px. */
+  resultMinSide: 256,
+  resultMaxSide: 8000,
+  /** Results: greyscale standard deviation below this means a blank or single-colour image. */
+  resultMinStdev: 5,
+} as const;
+
+export type CheckCode =
+  | "UNSUPPORTED_FILE"
+  | "FILE_TOO_LARGE"
+  | "UNREADABLE"
+  | "TOO_SMALL"
+  | "LANDSCAPE"
+  | "TOO_DARK"
+  | "TOO_BRIGHT"
+  | "BLURRY"
+  | "EXIF_PRESENT"
+  | "GARMENT_NOT_PORTRAIT"
+  | "GARMENT_TOO_SMALL"
+  | "GARMENT_BUSY_BACKGROUND"
+  | "SAME_IMAGE";
+
+export type CheckFailure = { code: CheckCode; message: string; severity: "block" | "warn" };
+export type Metrics = Record<string, number | string | boolean | null>;
+export type CheckResult = { ok: boolean; failures: CheckFailure[]; metrics: Metrics };
+
+export type Subject = "person" | "garment";
+
+const block = (code: CheckCode, message: string): CheckFailure => ({ code, message, severity: "block" });
+const warn = (code: CheckCode, message: string): CheckFailure => ({ code, message, severity: "warn" });
+const result = (failures: CheckFailure[], metrics: Metrics): CheckResult => ({
+  ok: !failures.some((f) => f.severity === "block"),
+  failures,
+  metrics,
+});
+
+/** The first few bytes say what a file really is, whatever its name or declared type. */
+export function sniffType(buf: Buffer): "image/jpeg" | "image/png" | null {
+  if (buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "image/jpeg";
+  if (buf.length > 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])))
+    return "image/png";
+  return null;
+}
+
+/** Real JPEG or PNG, within the size limit, big enough, portrait or square. */
+export async function checkFile(buf: Buffer, subject: Subject): Promise<CheckResult> {
+  const type = sniffType(buf);
+  const metrics: Metrics = { bytes: buf.length, type };
+  const who = subject === "person" ? "photo" : "garment photo";
+  if (!type) return result([block("UNSUPPORTED_FILE", `That ${who} isn’t a JPEG or PNG. Choose a JPEG or PNG image.`)], metrics);
+  if (buf.length > THRESHOLDS.maxBytes)
+    return result([block("FILE_TOO_LARGE", `That ${who} is over 4 MB. Choose a smaller one.`)], metrics);
+
+  let width = 0;
+  let height = 0;
+  try {
+    ({ width = 0, height = 0 } = await sharp(buf).metadata());
+  } catch {
+    return result([block("UNREADABLE", `We couldn’t open that ${who}. Try another one.`)], metrics);
+  }
+  Object.assign(metrics, { width, height });
+
+  const failures: CheckFailure[] = [];
+  if (Math.min(width, height) < THRESHOLDS.minShortSide) {
+    failures.push(
+      block(
+        "TOO_SMALL",
+        subject === "person"
+          ? "The photo is too small. Use your camera at full quality."
+          : `The garment photo is too small. Use one at least ${THRESHOLDS.minShortSide} px on its short side.`,
+      ),
+    );
+  }
+  if (width > height) {
+    failures.push(
+      block(
+        "LANDSCAPE",
+        subject === "person"
+          ? "Hold your phone upright so your whole body fits in the frame."
+          : "Use an upright (portrait) or square garment photo.",
+      ),
+    );
+  }
+  return result(failures, metrics);
+}
+
+/** Not too dark, not washed out, not blurry, and no EXIF (location) data left in the file. */
+export async function checkShopperPhoto(buf: Buffer): Promise<CheckResult> {
+  const [luminance, sharpness, meta] = await Promise.all([meanLuminance(buf), laplacianVariance(buf), sharp(buf).metadata()]);
+  const hasExif = !!meta.exif?.length;
+  const metrics: Metrics = { luminance: round(luminance), sharpness: round(sharpness), exif: hasExif };
+  const failures: CheckFailure[] = [];
+  if (luminance < THRESHOLDS.minLuminance)
+    failures.push(block("TOO_DARK", "The photo is too dark. Stand facing a window or a bright light."));
+  if (luminance > THRESHOLDS.maxLuminance) failures.push(block("TOO_BRIGHT", "The photo is washed out. Move out of direct sunlight."));
+  // Sharpness scales with contrast, so a dark or washed-out photo also scores low: ask for
+  // better light first and judge blur once the exposure is right.
+  if (!failures.length && sharpness < THRESHOLDS.minSharpness)
+    failures.push(block("BLURRY", "The photo is blurry. Hold your phone still, or lean it on something, and try again."));
+  // Our resize drops EXIF; this proves it, so a GPS position can never reach Clothsy.
+  if (hasExif) failures.push(block("EXIF_PRESENT", "We couldn’t remove your photo’s hidden details. Please try again."));
+  return result(failures, metrics);
+}
+
+/**
+ * Designer uploads: portrait-ish, garment not tiny in the frame, and a nudge towards a plain
+ * background. Coverage is measured against the corner colour, so it only means something on a
+ * plain background: on a busy one we warn instead of measuring.
+ */
+export async function checkGarmentPhoto(buf: Buffer): Promise<CheckResult> {
+  const { width = 0, height = 0 } = await sharp(buf).metadata();
+  const aspect = width ? height / width : 0;
+  const bg = await backgroundStats(buf);
+  const metrics: Metrics = {
+    aspect: round(aspect, 2),
+    coverage: round(bg.coverage, 2),
+    plainBackground: bg.plain,
+    cornerSpread: round(bg.cornerSpread),
+    cornerNoise: round(bg.cornerNoise),
+  };
+  const failures: CheckFailure[] = [];
+  if (aspect < THRESHOLDS.garmentMinAspect)
+    failures.push(block("GARMENT_NOT_PORTRAIT", "Use an upright garment photo: taller than it is wide, or square."));
+  if (!bg.plain) {
+    failures.push(
+      warn(
+        "GARMENT_BUSY_BACKGROUND",
+        "Try-ons come out best when the garment is on a plain, light background. This one looks busy.",
+      ),
+    );
+  } else if (bg.coverage < THRESHOLDS.garmentMinCoverage) {
+    failures.push(
+      block(
+        "GARMENT_TOO_SMALL",
+        `The garment fills only ${Math.round(bg.coverage * 100)}% of the photo. Crop closer so it fills most of the frame.`,
+      ),
+    );
+  }
+  return result(failures, metrics);
+}
+
+/** Refuse when the "shopper photo" is really the garment (or the same picture twice). */
+export async function checkNotSameImage(person: Buffer, garment: Buffer): Promise<CheckResult> {
+  const distance = hamming(await dHash(person), await dHash(garment));
+  const failures =
+    distance <= THRESHOLDS.sameImageDistance
+      ? [block("SAME_IMAGE", "That’s the garment photo, not a photo of you. Add a photo of yourself.")]
+      : [];
+  return result(failures, { distanceToGarment: distance });
+}
+
+/** Everything checked just before a try-on starts, on the exact bytes the provider will get. */
+export async function checkTryonInputs(person: Buffer, garment: Buffer): Promise<CheckResult> {
+  const personFile = await checkFile(person, "person");
+  const garmentFile = await checkFile(garment, "garment");
+  const parts = [personFile, garmentFile];
+  if (personFile.ok && garmentFile.ok) parts.push(await checkNotSameImage(person, garment));
+  return result(
+    parts.flatMap((p) => p.failures),
+    {
+      personBytes: personFile.metrics.bytes,
+      personWidth: personFile.metrics.width ?? null,
+      personHeight: personFile.metrics.height ?? null,
+      garmentBytes: garmentFile.metrics.bytes,
+      garmentWidth: garmentFile.metrics.width ?? null,
+      garmentHeight: garmentFile.metrics.height ?? null,
+      distanceToGarment: parts[2]?.metrics.distanceToGarment ?? null,
+    },
+  );
+}
+
+// ---------------------------------------------------------------- results
+
+export type ResultReason = "BLANK_RESULT" | "RESULT_EQUALS_GARMENT" | "RESULT_EQUALS_PERSON";
+
+export type ResultReport = {
+  ok: boolean;
+  reasons: ResultReason[];
+  format: string | null;
+  width: number | null;
+  height: number | null;
+  stdev: number | null;
+  distanceToGarment: number | null;
+  distanceToPerson: number | null;
+  /** Clothsy's machine-readable AI label (IPTC DigitalSourceType in the XMP). Recorded, never blocks. */
+  aiLabel: { found: boolean; digitalSourceType: string | null };
+};
+
+/**
+ * Run on the provider's bytes as received, before anything is shown. A result that is blank,
+ * or basically the garment or the unchanged shopper photo, is not a try-on.
+ */
+export async function verifyResult(raw: Buffer, refs: { garment?: Buffer; person?: Buffer }): Promise<ResultReport> {
+  const report: ResultReport = {
+    ok: false,
+    reasons: [],
+    format: null,
+    width: null,
+    height: null,
+    stdev: null,
+    distanceToGarment: null,
+    distanceToPerson: null,
+    aiLabel: readAiLabel(raw, undefined),
+  };
+
+  let meta: Metadata;
+  try {
+    meta = await sharp(raw).metadata();
+    const stats = await sharp(raw).flatten({ background: "#ffffff" }).greyscale().stats();
+    report.stdev = round(stats.channels[0]?.stdev ?? 0);
+  } catch {
+    report.reasons.push("BLANK_RESULT"); // doesn't decode: there is nothing to show
+    return report;
+  }
+  report.format = meta.format ?? null;
+  report.width = meta.width ?? null;
+  report.height = meta.height ?? null;
+  report.aiLabel = readAiLabel(raw, meta.xmp);
+
+  const w = meta.width ?? 0;
+  const h = meta.height ?? 0;
+  if (Math.min(w, h) < THRESHOLDS.resultMinSide || Math.max(w, h) > THRESHOLDS.resultMaxSide || (report.stdev ?? 0) < THRESHOLDS.resultMinStdev) {
+    report.reasons.push("BLANK_RESULT");
+  }
+
+  const hash = await dHash(raw);
+  if (refs.garment) {
+    report.distanceToGarment = hamming(hash, await dHash(refs.garment));
+    if (report.distanceToGarment <= THRESHOLDS.resultSameDistance) report.reasons.push("RESULT_EQUALS_GARMENT");
+  }
+  if (refs.person) {
+    report.distanceToPerson = hamming(hash, await dHash(refs.person));
+    if (report.distanceToPerson <= THRESHOLDS.resultSameDistance) report.reasons.push("RESULT_EQUALS_PERSON");
+  }
+  report.ok = report.reasons.length === 0;
+  return report;
+}
+
+/**
+ * Clothsy writes one XMP block whose IPTC DigitalSourceType ends in
+ * "compositeWithTrainedAlgorithmicMedia" (docs: /docs/api/ai-label). Read sharp's copy of the
+ * XMP, or scan the raw bytes if sharp couldn't parse the file.
+ */
+export function readAiLabel(raw: Buffer, xmp: Buffer | undefined): ResultReport["aiLabel"] {
+  const text = (xmp ?? raw).toString("latin1");
+  const m = text.match(/DigitalSourceType(?:="|>|\s*=\s*')\s*([^"'<\s]+)/);
+  const value = m?.[1] ?? null;
+  return { found: !!value && /trainedAlgorithmicMedia/i.test(value), digitalSourceType: value };
+}
+
+// ---------------------------------------------------------------- measurements
+
+/** Mean luminance 0–255. Transparent pixels count as white. */
+export async function meanLuminance(buf: Buffer) {
+  const stats = await sharp(buf).flatten({ background: "#ffffff" }).greyscale().stats();
+  return stats.channels[0]?.mean ?? 0;
+}
+
+/** Variance of the 4-neighbour Laplacian on a greyscale copy at most 512 px on its long side. */
+export async function laplacianVariance(buf: Buffer) {
+  const { data, info } = await sharp(buf)
+    .flatten({ background: "#ffffff" })
+    .greyscale()
+    .resize({ width: 512, height: 512, fit: "inside", withoutEnlargement: true })
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const { width: w, height: h } = info;
+  let sum = 0;
+  let sumSq = 0;
+  let n = 0;
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      const lap = data[i - w] + data[i + w] + data[i - 1] + data[i + 1] - 4 * data[i];
+      sum += lap;
+      sumSq += lap * lap;
+      n++;
+    }
+  }
+  if (!n) return 0;
+  const mean = sum / n;
+  return sumSq / n - mean * mean;
+}
+
+/**
+ * Difference hash: shrink to 9×8 greyscale and record, for each row, whether each pixel is
+ * clearly brighter than its right-hand neighbour (see THRESHOLDS.dHashDeadZone). 64 bits that
+ * survive resizing and re-compression, so near-identical pictures land a few bits apart.
+ */
+export async function dHash(buf: Buffer): Promise<bigint> {
+  const data = await sharp(buf).flatten({ background: "#ffffff" }).greyscale().resize(9, 8, { fit: "fill" }).raw().toBuffer();
+  let hash = BigInt(0);
+  for (let y = 0; y < 8; y++) {
+    for (let x = 0; x < 8; x++) {
+      const brighter = data[y * 9 + x] > data[y * 9 + x + 1] + THRESHOLDS.dHashDeadZone;
+      hash = (hash << BigInt(1)) | (brighter ? BigInt(1) : BigInt(0));
+    }
+  }
+  return hash;
+}
+
+export function hamming(a: bigint, b: bigint) {
+  let x = a ^ b;
+  let n = 0;
+  while (x) {
+    n += Number(x & BigInt(1));
+    x >>= BigInt(1);
+  }
+  return n;
+}
+
+/** Corner colour as the background; how plain it is; share of the frame that isn't background. */
+export async function backgroundStats(buf: Buffer) {
+  const S = 64;
+  const P = 6; // corner patch size
+  const data = await sharp(buf).flatten({ background: "#ffffff" }).removeAlpha().resize(S, S, { fit: "fill" }).raw().toBuffer();
+  const px = (x: number, y: number) => {
+    const i = (y * S + x) * 3;
+    return [data[i], data[i + 1], data[i + 2]] as const;
+  };
+  const dist = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+  const corners = [
+    [0, 0],
+    [S - P, 0],
+    [0, S - P],
+    [S - P, S - P],
+  ].map(([cx, cy]) => {
+    const pixels: (readonly [number, number, number])[] = [];
+    for (let y = cy; y < cy + P; y++) for (let x = cx; x < cx + P; x++) pixels.push(px(x, y));
+    const mean = [0, 1, 2].map((c) => pixels.reduce((s, p) => s + p[c], 0) / pixels.length);
+    const noise = Math.sqrt(pixels.reduce((s, p) => s + dist(p, mean) ** 2, 0) / pixels.length);
+    return { mean, noise };
+  });
+  const bg = [0, 1, 2].map((c) => corners.reduce((s, k) => s + k.mean[c], 0) / 4);
+  const cornerSpread = Math.max(...corners.map((k) => dist(k.mean, bg)));
+  const cornerNoise = Math.max(...corners.map((k) => k.noise));
+
+  let garment = 0;
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) if (dist(px(x, y), bg) > THRESHOLDS.garmentPixelDistance) garment++;
+
+  return {
+    background: bg.map(Math.round),
+    plain: cornerSpread <= THRESHOLDS.plainCornerSpread && cornerNoise <= THRESHOLDS.plainCornerNoise,
+    cornerSpread,
+    cornerNoise,
+    coverage: garment / (S * S),
+  };
+}
+
+const round = (n: number, dp = 1) => Math.round(n * 10 ** dp) / 10 ** dp;

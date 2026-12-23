@@ -1,0 +1,309 @@
+// Unit tests for the try-on checks. Every fixture is generated here with sharp: no real photos,
+// no network, no credits. Run with `npm test`.
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import sharp from "sharp";
+import {
+  THRESHOLDS,
+  checkFile,
+  checkGarmentPhoto,
+  checkNotSameImage,
+  checkShopperPhoto,
+  checkTryonInputs,
+  dHash,
+  hamming,
+  readAiLabel,
+  sniffType,
+  verifyResult,
+  type CheckResult,
+} from "./checks.ts";
+
+// ---------------------------------------------------------------- fixtures
+
+type RGB = { r: number; g: number; b: number };
+
+const solid = (width: number, height: number, background: RGB, format: "jpeg" | "png" = "jpeg") =>
+  sharp({ create: { width, height, channels: 3, background } })[format]().toBuffer();
+
+/** A detailed, sharp "photo": a checkerboard with coloured blocks (lots of edges). */
+async function detailed(width: number, height: number, seed = 1, format: "jpeg" | "png" = "jpeg") {
+  const cell = 24;
+  const rects: string[] = [];
+  for (let y = 0; y < height; y += cell) {
+    for (let x = 0; x < width; x += cell) {
+      const v = (x / cell + y / cell + seed) % 2 ? 40 : 210;
+      const tint = ((x * 7 + y * 13 + seed * 31) % 90) - 45;
+      rects.push(`<rect x="${x}" y="${y}" width="${cell}" height="${cell}" fill="rgb(${v + tint / 2},${v},${v - tint / 2})"/>`);
+    }
+  }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${rects.join("")}</svg>`;
+  return sharp(Buffer.from(svg))[format]().toBuffer();
+}
+
+/** A fake "person": a figure (head, torso, legs) in front of a horizon-split background. */
+async function person(width = 600, height = 900) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">
+    <rect width="${width}" height="${height * 0.6}" fill="#8fb3d9"/>
+    <rect y="${height * 0.6}" width="${width}" height="${height * 0.4}" fill="#6b5b45"/>
+    <circle cx="${width / 2}" cy="${height * 0.18}" r="${width * 0.09}" fill="#7a4a2a"/>
+    <rect x="${width * 0.36}" y="${height * 0.27}" width="${width * 0.28}" height="${height * 0.33}" fill="#d0d0d0"/>
+    <rect x="${width * 0.38}" y="${height * 0.6}" width="${width * 0.1}" height="${height * 0.32}" fill="#202a44"/>
+    <rect x="${width * 0.52}" y="${height * 0.6}" width="${width * 0.1}" height="${height * 0.32}" fill="#202a44"/>
+  </svg>`;
+  return sharp(Buffer.from(svg)).jpeg({ quality: 90 }).toBuffer();
+}
+
+/** A fake garment on a plain light background; `scale` is roughly how much of the frame it fills. */
+async function garment({ width = 800, height = 1000, scale = 0.7, background = "#f4f1ec" } = {}) {
+  const gw = width * scale;
+  const gh = height * scale;
+  const x = (width - gw) / 2;
+  const y = (height - gh) / 2;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">
+    <rect width="${width}" height="${height}" fill="${background}"/>
+    <path d="M${x + gw * 0.3},${y} L${x + gw * 0.7},${y} L${x + gw},${y + gh * 0.25} L${x + gw * 0.82},${y + gh * 0.35}
+             L${x + gw * 0.8},${y + gh} L${x + gw * 0.2},${y + gh} L${x + gw * 0.18},${y + gh * 0.35} L${x},${y + gh * 0.25} Z"
+          fill="#b5452b"/>
+    <path d="M${x + gw * 0.3},${y + gh * 0.5} L${x + gw * 0.7},${y + gh * 0.5}" stroke="#e8b04a" stroke-width="18"/>
+  </svg>`;
+  return sharp(Buffer.from(svg)).jpeg({ quality: 90 }).toBuffer();
+}
+
+const codes = (r: CheckResult) => r.failures.map((f) => f.code);
+const XMP_LABEL = `<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description xmlns:Iptc4xmpExt="http://iptc.org/std/Iptc4xmpExt/2008-02-29/"
+    Iptc4xmpExt:DigitalSourceType="http://cv.iptc.org/newscodes/digitalsourcetype/compositeWithTrainedAlgorithmicMedia"/>
+</rdf:RDF></x:xmpmeta>`;
+
+// ---------------------------------------------------------------- file
+
+describe("sniffType", () => {
+  it("reads the signature, not the name", async () => {
+    assert.equal(sniffType(await solid(10, 10, { r: 1, g: 2, b: 3 }, "jpeg")), "image/jpeg");
+    assert.equal(sniffType(await solid(10, 10, { r: 1, g: 2, b: 3 }, "png")), "image/png");
+    assert.equal(sniffType(await sharp({ create: { width: 10, height: 10, channels: 3, background: "#fff" } }).webp().toBuffer()), null);
+    assert.equal(sniffType(Buffer.from("GIF89a not really")), null);
+  });
+});
+
+describe("checkFile", () => {
+  it("accepts a portrait JPEG and a square PNG", async () => {
+    assert.deepEqual(codes(await checkFile(await detailed(600, 900), "person")), []);
+    assert.deepEqual(codes(await checkFile(await detailed(600, 600, 1, "png"), "garment")), []);
+  });
+
+  it("refuses anything that isn't really a JPEG or PNG", async () => {
+    const webp = await sharp({ create: { width: 600, height: 900, channels: 3, background: "#888" } }).webp().toBuffer();
+    const r = await checkFile(webp, "person");
+    assert.equal(r.ok, false);
+    assert.deepEqual(codes(r), ["UNSUPPORTED_FILE"]);
+    assert.match(r.failures[0].message, /JPEG or PNG/);
+  });
+
+  it("refuses files over 4 MB before decoding them", async () => {
+    const big = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(THRESHOLDS.maxBytes)]);
+    assert.deepEqual(codes(await checkFile(big, "person")), ["FILE_TOO_LARGE"]);
+  });
+
+  it("refuses a JPEG signature with nothing decodable behind it", async () => {
+    assert.deepEqual(codes(await checkFile(Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(100)]), "person")), ["UNREADABLE"]);
+  });
+
+  it("refuses images under 512 px on the short side", async () => {
+    assert.deepEqual(codes(await checkFile(await detailed(511, 900), "person")), ["TOO_SMALL"]);
+    assert.deepEqual(codes(await checkFile(await detailed(512, 900), "person")), []);
+  });
+
+  it("refuses landscape images, with advice for the right person", async () => {
+    const shopper = await checkFile(await detailed(900, 600), "person");
+    const designer = await checkFile(await detailed(900, 600), "garment");
+    assert.deepEqual(codes(shopper), ["LANDSCAPE"]);
+    assert.match(shopper.failures[0].message, /upright/);
+    assert.match(designer.failures[0].message, /portrait/);
+  });
+});
+
+// ---------------------------------------------------------------- shopper photo
+
+describe("checkShopperPhoto", () => {
+  it("passes a sharp, well-lit photo with no EXIF", async () => {
+    const r = await checkShopperPhoto(await detailed(600, 900));
+    assert.deepEqual(codes(r), []);
+    assert.equal(r.metrics.exif, false);
+  });
+
+  it("refuses a dark photo", async () => {
+    assert.ok(codes(await checkShopperPhoto(await solid(600, 900, { r: 15, g: 15, b: 20 }))).includes("TOO_DARK"));
+  });
+
+  it("asks for better light, not a steadier hand, when a photo is dark", async () => {
+    const dark = await sharp(await detailed(600, 900)).linear(0.12, 0).jpeg().toBuffer();
+    assert.deepEqual(codes(await checkShopperPhoto(dark)), ["TOO_DARK"]);
+  });
+
+  it("refuses a washed-out photo", async () => {
+    assert.ok(codes(await checkShopperPhoto(await solid(600, 900, { r: 250, g: 250, b: 250 }))).includes("TOO_BRIGHT"));
+  });
+
+  it("refuses a blurry photo but not the same photo sharp", async () => {
+    const sharpPhoto = await detailed(600, 900);
+    const blurred = await sharp(sharpPhoto).blur(8).jpeg().toBuffer();
+    const a = await checkShopperPhoto(sharpPhoto);
+    const b = await checkShopperPhoto(blurred);
+    assert.ok(!codes(a).includes("BLURRY"), `sharp scored ${a.metrics.sharpness}`);
+    assert.ok(codes(b).includes("BLURRY"), `blurred scored ${b.metrics.sharpness}`);
+    assert.ok(Number(a.metrics.sharpness) > THRESHOLDS.minSharpness * 10);
+  });
+
+  it("refuses a photo that still carries EXIF data", async () => {
+    const withExif = await sharp(await detailed(600, 900))
+      .withExif({ IFD0: { Make: "TestPhone", Model: "GPS leak" } })
+      .jpeg()
+      .toBuffer();
+    const r = await checkShopperPhoto(withExif);
+    assert.deepEqual(codes(r), ["EXIF_PRESENT"]);
+    assert.equal(r.metrics.exif, true);
+  });
+
+  it("each failure carries a plain-English message", async () => {
+    const r = await checkShopperPhoto(await solid(600, 900, { r: 5, g: 5, b: 5 }));
+    for (const f of r.failures) assert.ok(f.message.length > 20 && f.severity === "block", f.code);
+  });
+});
+
+// ---------------------------------------------------------------- garment photo
+
+describe("checkGarmentPhoto", () => {
+  it("passes a garment that fills the frame on a plain background", async () => {
+    const r = await checkGarmentPhoto(await garment({ scale: 0.8 }));
+    assert.deepEqual(codes(r), []);
+    assert.equal(r.metrics.plainBackground, true);
+    assert.ok(Number(r.metrics.coverage) >= THRESHOLDS.garmentMinCoverage);
+  });
+
+  it("refuses a tiny garment in a big empty frame", async () => {
+    const r = await checkGarmentPhoto(await garment({ scale: 0.3 }));
+    assert.equal(r.ok, false);
+    assert.deepEqual(codes(r), ["GARMENT_TOO_SMALL"]);
+    assert.match(r.failures[0].message, /Crop closer/);
+  });
+
+  it("refuses a landscape garment photo", async () => {
+    assert.ok(codes(await checkGarmentPhoto(await garment({ width: 1200, height: 800 }))).includes("GARMENT_NOT_PORTRAIT"));
+  });
+
+  it("only warns (doesn't block) on a busy background", async () => {
+    const r = await checkGarmentPhoto(await detailed(800, 1000));
+    assert.deepEqual(codes(r), ["GARMENT_BUSY_BACKGROUND"]);
+    assert.equal(r.failures[0].severity, "warn");
+    assert.equal(r.ok, true);
+  });
+});
+
+// ---------------------------------------------------------------- same image
+
+describe("dHash and checkNotSameImage", () => {
+  it("puts a re-encoded copy within a few bits and different pictures far apart", async () => {
+    const g = await garment();
+    const copy = await sharp(g).jpeg({ quality: 60 }).toBuffer();
+    assert.ok(hamming(await dHash(g), await dHash(copy)) <= THRESHOLDS.sameImageDistance);
+    assert.ok(hamming(await dHash(g), await dHash(await person())) > THRESHOLDS.resultSameDistance);
+  });
+
+  it("refuses the garment uploaded as the shopper photo", async () => {
+    const g = await garment();
+    const r = await checkNotSameImage(await sharp(g).png().toBuffer(), g);
+    assert.deepEqual(codes(r), ["SAME_IMAGE"]);
+    assert.match(r.failures[0].message, /photo of yourself/);
+  });
+
+  it("accepts a real shopper photo", async () => {
+    assert.deepEqual(codes(await checkNotSameImage(await person(), await garment())), []);
+  });
+});
+
+describe("checkTryonInputs", () => {
+  it("passes a person and a garment", async () => {
+    const r = await checkTryonInputs(await person(), await garment());
+    assert.equal(r.ok, true);
+    assert.ok(Number(r.metrics.distanceToGarment) > THRESHOLDS.sameImageDistance);
+  });
+
+  it("stops before the provider when either file is wrong or they're the same", async () => {
+    const g = await garment();
+    assert.deepEqual(codes(await checkTryonInputs(g, g)), ["SAME_IMAGE"]);
+    assert.deepEqual(codes(await checkTryonInputs(await person(900, 600), g)), ["LANDSCAPE"]);
+    assert.deepEqual(codes(await checkTryonInputs(await person(), Buffer.from("nope"))), ["UNSUPPORTED_FILE"]);
+  });
+});
+
+// ---------------------------------------------------------------- results
+
+describe("verifyResult", () => {
+  it("passes a real-looking result", async () => {
+    const result = await sharp(await detailed(768, 1024, 3)).webp().toBuffer();
+    const r = await verifyResult(result, { garment: await garment(), person: await person() });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.deepEqual(r.reasons, []);
+    assert.equal(r.format, "webp");
+    assert.ok(r.distanceToGarment! > THRESHOLDS.resultSameDistance && r.distanceToPerson! > THRESHOLDS.resultSameDistance);
+  });
+
+  it("flags a 'result' that is the garment image (what the mock returns)", async () => {
+    const g = await garment();
+    const r = await verifyResult(g, { garment: g, person: await person() });
+    assert.equal(r.ok, false);
+    assert.deepEqual(r.reasons, ["RESULT_EQUALS_GARMENT"]);
+    assert.equal(r.distanceToGarment, 0);
+  });
+
+  it("flags a lightly re-encoded copy of the garment too", async () => {
+    const g = await garment();
+    const copy = await sharp(g).resize(768).webp({ quality: 70 }).toBuffer();
+    assert.deepEqual((await verifyResult(copy, { garment: g })).reasons, ["RESULT_EQUALS_GARMENT"]);
+  });
+
+  it("flags the shopper photo sent back unchanged", async () => {
+    const p = await person();
+    assert.deepEqual((await verifyResult(p, { garment: await garment(), person: p })).reasons, ["RESULT_EQUALS_PERSON"]);
+  });
+
+  it("flags a blank image", async () => {
+    const r = await verifyResult(await solid(768, 1024, { r: 128, g: 128, b: 128 }), { garment: await garment() });
+    assert.ok(r.reasons.includes("BLANK_RESULT"));
+    assert.equal(r.stdev, 0);
+  });
+
+  it("flags bytes that don't decode, and an image too small to be a try-on", async () => {
+    assert.deepEqual((await verifyResult(Buffer.from("<html>error</html>"), {})).reasons, ["BLANK_RESULT"]);
+    assert.deepEqual((await verifyResult(await detailed(200, 200), {})).reasons, ["BLANK_RESULT"]);
+  });
+
+  it("skips the comparisons it has no reference for", async () => {
+    const r = await verifyResult(await detailed(768, 1024), {});
+    assert.equal(r.distanceToGarment, null);
+    assert.equal(r.distanceToPerson, null);
+  });
+
+  it("finds Clothsy's AI label in the XMP and reports when it's missing", async () => {
+    const labelled = await sharp(await detailed(768, 1024)).withXmp(XMP_LABEL).jpeg().toBuffer();
+    const a = await verifyResult(labelled, {});
+    assert.equal(a.aiLabel.found, true);
+    assert.match(a.aiLabel.digitalSourceType!, /compositeWithTrainedAlgorithmicMedia$/);
+    assert.deepEqual((await verifyResult(await detailed(768, 1024), {})).aiLabel, { found: false, digitalSourceType: null });
+  });
+
+  it("never blocks on the AI label", async () => {
+    const r = await verifyResult(await detailed(768, 1024), { garment: await garment() });
+    assert.equal(r.aiLabel.found, false);
+    assert.equal(r.ok, true);
+  });
+});
+
+describe("readAiLabel", () => {
+  it("reads the element form of the property as well as the attribute form", () => {
+    const xmp = Buffer.from("<Iptc4xmpExt:DigitalSourceType>http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia</Iptc4xmpExt:DigitalSourceType>");
+    assert.equal(readAiLabel(Buffer.alloc(0), xmp).found, true);
+    assert.equal(readAiLabel(Buffer.from("DigitalSourceType=\"digitalCapture\""), undefined).found, false);
+  });
+});

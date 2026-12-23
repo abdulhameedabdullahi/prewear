@@ -5,6 +5,7 @@ import { assertCanSpend } from "@/lib/tryon/credit-guard";
 import { toWatermarkedWebp } from "@/lib/images";
 import { HttpError } from "@/lib/http";
 import { sniffImage } from "@/lib/images";
+import { checkTryonInputs } from "@/lib/tryon/checks";
 import type { Campaign, Design } from "@/lib/campaigns";
 
 export type TryOnRow = {
@@ -29,6 +30,17 @@ export async function downloadImage(bucket: string, path: string): Promise<Image
   const contentType = sniffImage(bytes);
   if (!contentType) throw new HttpError(422, "A stored image is not a JPEG or PNG", "UNSUPPORTED");
   return { bytes, contentType };
+}
+
+/** Every garment image in a campaign, for comparing a new shopper photo against. */
+export async function campaignGarments(campaignId: string): Promise<ImageFile[]> {
+  const { data } = await adminClient()
+    .from("designs")
+    .select("garment_image_path")
+    .eq("campaign_id", campaignId)
+    .not("garment_image_path", "is", null);
+  const paths = ((data ?? []) as { garment_image_path: string }[]).map((d) => d.garment_image_path);
+  return Promise.all(paths.map((path) => downloadImage(BUCKETS.garments, path)));
 }
 
 /** Per request: download and upload the shopper's photo at most once, however many designs. */
@@ -63,6 +75,16 @@ async function startOne(campaign: Campaign, design: Design, photo: Photo, ctx: S
   if (cached) return cached;
 
   if (!design.garment_image_path) throw new HttpError(409, "Design has no garment image", "NO_GARMENT");
+
+  // Check the exact bytes the provider would get. A failure here costs nothing: no row, no credit.
+  const [person, garment] = await Promise.all([ctx.person(), downloadImage(BUCKETS.garments, design.garment_image_path)]);
+  const inputs = await checkTryonInputs(person.bytes, garment.bytes);
+  const stop = inputs.failures.find((f) => f.severity === "block");
+  if (stop) {
+    logTryon("refused", { designId: design.id, code: stop.code, metrics: inputs.metrics });
+    throw new HttpError(422, stop.message, stop.code);
+  }
+
   await assertCanSpend({ shopperId: photo.shopper_id, campaignId: campaign.id, campaignCap: campaign.tryon_cap });
 
   const { data: row, error } = await db
@@ -78,7 +100,6 @@ async function startOne(campaign: Campaign, design: Design, photo: Photo, ctx: S
   }
 
   try {
-    const garment = await downloadImage(BUCKETS.garments, design.garment_image_path);
     const [personImageId, garmentImageId] = await Promise.all([ctx.personImageId(p), p.upload(garment, "garment")]);
     const created = await p.create({ personImageId, garmentImageId, title: design.title, idempotencyKey: row.id });
     await db.from("tryons").update({ clothsy_id: created.id } as never).eq("id", row.id);

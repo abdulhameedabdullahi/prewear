@@ -4,11 +4,29 @@ import { handle, HttpError, json, parseJson } from "@/lib/http";
 import { requireShopper } from "@/lib/shopper-session";
 import { adminClient, BUCKETS } from "@/lib/supabase/admin";
 import { normalisePhoto, readUpload } from "@/lib/images";
-import { checkPhoto } from "@/lib/photo-check";
+import { checkFile, checkNotSameImage, checkShopperPhoto, type CheckFailure } from "@/lib/tryon/checks";
+import { campaignGarments } from "@/lib/tryon/pipeline";
 import { clientIp, sha256 } from "@/lib/crypto";
 import { rateLimit } from "@/lib/rate-limit";
 import { audit } from "@/lib/audit";
 import { deleteShopperPhotos } from "@/lib/photo-deletion";
+
+/**
+ * F8 checks, in order, stopping at the first that fails. Nothing is stored and no credit is
+ * spent: file, then light, blur and EXIF, then "is this one of the campaign's garment photos?".
+ */
+async function photoProblems(clean: Buffer, campaignId: string): Promise<CheckFailure[]> {
+  const blocking = (f: CheckFailure) => f.severity === "block";
+  const file = await checkFile(clean, "person");
+  if (!file.ok) return file.failures.filter(blocking);
+  const quality = await checkShopperPhoto(clean);
+  if (!quality.ok) return quality.failures.filter(blocking);
+  for (const garment of await campaignGarments(campaignId)) {
+    const same = await checkNotSameImage(clean, garment.bytes);
+    if (!same.ok) return same.failures;
+  }
+  return [];
+}
 
 /** F7 + F8: upload (already resized in the browser), strip EXIF, hash, store privately, quality check. */
 export const POST = handle(async (req: Request, ctx: RouteContext<"/api/c/[slug]/photo">) => {
@@ -20,8 +38,10 @@ export const POST = handle(async (req: Request, ctx: RouteContext<"/api/c/[slug]
 
   const form = await req.formData();
   const clean = await normalisePhoto(await readUpload(form.get("photo") as File | null));
-  const check = await checkPhoto(clean);
-  if (!check.ok) return json({ ok: false, problems: check.problems }, { status: 422 });
+  const problems = await photoProblems(clean, campaign.id);
+  if (problems.length) {
+    return json({ ok: false, problems: problems.map((p) => p.message), codes: problems.map((p) => p.code) }, { status: 422 });
+  }
 
   const hash = sha256(clean);
   const db = adminClient();
