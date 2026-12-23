@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/browser";
+import { Alert, Loader } from "@/components/pw/brand";
+import { MailIcon } from "@/components/pw/icons";
 
 export function SignInForm() {
   const params = useSearchParams();
@@ -30,18 +32,20 @@ export function SignInForm() {
 
   if (state === "sent") {
     return (
-      <p className="card" role="status">
-        Check <strong>{email}</strong> for your sign-in link.
-      </p>
+      <Alert tone="success" title="Check your email">
+        <p>
+          We sent a sign-in link to <strong>{email}</strong>. Open it on this device.
+        </p>
+      </Alert>
     );
   }
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-3">
-      <label className="flex flex-col gap-1">
-        <span className="text-sm font-medium">Email</span>
+    <form onSubmit={submit} className="flex flex-col gap-4">
+      <label className="pw-field">
+        <span className="pw-label">Email</span>
         <input
-          className="field"
+          className="pw-input"
           type="email"
           required
           autoComplete="email"
@@ -50,13 +54,14 @@ export function SignInForm() {
           placeholder="you@yourlabel.ng"
         />
       </label>
-      <button className="btn-primary" disabled={state === "sending"}>
-        {state === "sending" ? "Sending…" : "Email me a link"}
+      <button className="pw-btn pw-btn--primary pw-btn--block" disabled={state === "sending"} aria-busy={state === "sending"}>
+        {state === "sending" ? <Loader /> : <MailIcon />}
+        Email me a link
       </button>
       {state === "error" && (
-        <p className="text-sm text-danger" role="alert">
-          {message}
-        </p>
+        <Alert tone="error" title="We couldn’t sign you in">
+          <p>{message}</p>
+        </Alert>
       )}
     </form>
   );

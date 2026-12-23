@@ -24,3 +24,10 @@ export const UK_SIZES = ["UK 8", "UK 10", "UK 12", "UK 14", "UK 16", "UK 18", "U
 
 export const formatDate = (d: string | Date) =>
   new Date(d).toLocaleDateString("en-NG", { day: "numeric", month: "long", year: "numeric" });
+
+/** Abbreviated naira for dashboard cards only: ₦287k, ₦1.4m. Use formatNaira everywhere else. */
+export function formatNairaShort(amount: number) {
+  if (amount < 100_000) return formatNaira(amount);
+  if (amount < 1_000_000) return `₦${Math.round(amount / 1000)}k`;
+  return `₦${(amount / 1_000_000).toFixed(1).replace(/\.0$/, "")}m`;
+}

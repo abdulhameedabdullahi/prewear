@@ -11,7 +11,13 @@ async function Report({ params }: { params: PageProps<"/dashboard/[id]/report">[
 
 export default function ReportPage({ params }: PageProps<"/dashboard/[id]/report">) {
   return (
-    <Suspense fallback={<p className="text-muted">Loading report…</p>}>
+    <Suspense
+      fallback={
+        <p role="status" className="body flex items-center gap-2 text-muted">
+          <span className="pw-loader" aria-hidden="true" /> Loading report…
+        </p>
+      }
+    >
       <Report params={params} />
     </Suspense>
   );

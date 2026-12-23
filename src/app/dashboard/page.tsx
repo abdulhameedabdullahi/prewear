@@ -2,7 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { requireDesigner } from "@/lib/auth";
-import { formatDate, formatNaira } from "@/lib/format";
+import { formatDate, formatNairaShort } from "@/lib/format";
+import { EmptyState } from "@/components/pw/brand";
+import { CampaignBadge } from "@/components/pw/status";
 
 export const metadata: Metadata = { title: "Campaigns" };
 
@@ -24,30 +26,46 @@ async function CampaignList() {
 
   if (!rows.length) {
     return (
-      <div className="card flex flex-col items-start gap-3">
-        <p>No campaigns yet. Create one with 2–5 unreleased designs and share it on WhatsApp.</p>
-        <Link href="/dashboard/new" className="btn-primary">
-          Create your first campaign
-        </Link>
-      </div>
+      <EmptyState
+        title="Your first collection starts here."
+        body="Add two to five unreleased designs, share one link, and let your customers show you what to make."
+        action={
+          <Link href="/dashboard/new" className="pw-btn pw-btn--primary">
+            Start a campaign
+          </Link>
+        }
+      />
     );
   }
 
   return (
-    <ul className="grid gap-3 sm:grid-cols-2">
+    <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
       {rows.map((c) => {
         const paid = c.designs.flatMap((d) => d.preorders).filter((p) => p.status === "paid");
         const committed = paid.reduce((s, p) => s + p.amount_ngn, 0);
         return (
           <li key={c.id}>
-            <Link href={`/dashboard/${c.id}`} className="card flex flex-col gap-2 hover:border-accent">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="font-semibold">{c.title}</h2>
-                <span className="rounded-full bg-background px-2 py-0.5 text-xs uppercase">{c.status}</span>
+            <Link
+              href={`/dashboard/${c.id}`}
+              className="pw-card flex h-full flex-col transition-shadow hover:border-line-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus lg:hover:shadow-[var(--shadow-lift)]"
+            >
+              <div className="pw-card__body gap-3! p-5!">
+                <div className="flex items-start justify-between gap-3">
+                  <h2 className="title">{c.title}</h2>
+                  <CampaignBadge status={c.status} />
+                </div>
+                <div className="flex gap-6">
+                  <div>
+                    <p className="h4">{paid.length}</p>
+                    <p className="body-sm text-muted">deposits</p>
+                  </div>
+                  <div>
+                    <p className="h4">{formatNairaShort(committed)}</p>
+                    <p className="body-sm text-muted">committed</p>
+                  </div>
+                </div>
+                <p className="body-sm text-muted">Closes {formatDate(c.closes_at)}</p>
               </div>
-              <p className="text-sm text-muted">
-                {paid.length} deposits · {formatNaira(committed)} committed · closes {formatDate(c.closes_at)}
-              </p>
             </Link>
           </li>
         );
@@ -58,9 +76,15 @@ async function CampaignList() {
 
 export default function DashboardPage() {
   return (
-    <div className="flex flex-col gap-4">
-      <h1 className="text-2xl font-semibold">Your campaigns</h1>
-      <Suspense fallback={<p className="text-muted">Loading campaigns…</p>}>
+    <div className="flex flex-col gap-8">
+      <h1 className="h1">Your campaigns</h1>
+      <Suspense
+        fallback={
+          <p role="status" className="body flex items-center gap-2 text-muted">
+            <span className="pw-loader" aria-hidden="true" /> Loading campaigns…
+          </p>
+        }
+      >
         <CampaignList />
       </Suspense>
     </div>

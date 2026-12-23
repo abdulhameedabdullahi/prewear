@@ -6,6 +6,7 @@ import { currentShopperId } from "@/lib/shopper-session";
 import { formatNaira } from "@/lib/format";
 import { isPaystackConfigured, verifyTransaction } from "@/lib/paystack";
 import { audit } from "@/lib/audit";
+import { CheckIcon, MessageIcon } from "@/components/pw/icons";
 import { DeletePhotoButton } from "./delete-photo-button";
 
 export const metadata: Metadata = { title: "Your pre-order" };
@@ -20,11 +21,11 @@ type Preorder = {
   designs: { title: string; price_ngn: number; status: string };
 };
 
-const statusCopy: Record<Preorder["status"], string> = {
-  pending: "We're confirming your payment with Paystack…",
-  paid: "Deposit received. You'll hear from the designer when production starts.",
-  refunded: "This design was not produced. Your deposit has been refunded.",
-  failed: "The payment didn't go through. You have not been charged.",
+const statusCopy: Record<Preorder["status"], { badge: string; tone: string; text: string }> = {
+  pending: { badge: "Confirming", tone: "warning", text: "We’re confirming your payment with Paystack…" },
+  paid: { badge: "Paid", tone: "success", text: "Deposit received. You’ll hear from the designer when production starts." },
+  refunded: { badge: "Refunded", tone: "info", text: "This design wasn’t produced. Your deposit has been refunded." },
+  failed: { badge: "Not paid", tone: "error", text: "Payment didn’t go through. Nothing was charged." },
 };
 
 async function Receipt({ params, searchParams }: PageProps<"/c/[slug]/receipt">) {
@@ -65,35 +66,60 @@ async function Receipt({ params, searchParams }: PageProps<"/c/[slug]/receipt">)
     .maybeSingle<{ whatsapp_number: string | null }>();
 
   return (
-    <div className="flex flex-col gap-4">
-      <h1 className="text-2xl font-semibold">Your pre-order with {campaign.brand_name}</h1>
-      {!preorders.length && <p className="text-muted">No pre-orders found in this browser.</p>}
-      {preorders.map((p) => (
-        <article key={p.id} className="card flex flex-col gap-1">
-          <h2 className="font-semibold">{p.designs.title}</h2>
-          <p className="text-sm text-muted">
-            {[p.colour, p.measurements ? "Custom measurements" : p.size].filter(Boolean).join(" · ")}
-          </p>
-          <p>
-            Deposit {formatNaira(p.amount_ngn)} of {formatNaira(p.designs.price_ngn)}
-          </p>
-          <p role="status" className="text-sm font-medium">
-            {statusCopy[p.status]}
-          </p>
-        </article>
-      ))}
-      <section className="card text-sm">
-        <h2 className="font-semibold">Deposit terms</h2>
-        <ul className="mt-2 list-disc pl-5 text-muted">
-          <li>Your deposit is fully refundable if this design does not go into production.</li>
+    <div className="flex flex-col gap-5">
+      <header className="flex flex-col gap-1">
+        <span className="overline text-muted">{campaign.brand_name}</span>
+        <h1 className="h2">Your reservation</h1>
+      </header>
+      {!preorders.length && <p className="body text-muted">We couldn’t find a reservation in this browser.</p>}
+      {preorders.map((p) => {
+        const s = statusCopy[p.status];
+        return (
+          <article key={p.id} className="pw-card">
+            <div className="pw-card__body gap-3! p-5!">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex flex-col gap-0.5">
+                  <h2 className="title">{p.designs.title}</h2>
+                  <p className="body-sm text-muted">
+                    {[p.colour, p.measurements ? "Custom measurements" : p.size].filter(Boolean).join(" · ")}
+                  </p>
+                </div>
+                <span className={`pw-badge pw-badge--${s.tone}`}>
+                  {p.status === "paid" && <CheckIcon />}
+                  {s.badge}
+                </span>
+              </div>
+              <span aria-hidden="true" className="pw-stitch pw-stitch--line" />
+              <div className="h4 flex justify-between">
+                <span>Deposit paid</span>
+                <span>{formatNaira(p.amount_ngn)}</span>
+              </div>
+              <div className="body-sm flex justify-between">
+                <span className="text-muted">Balance when it’s made</span>
+                <span>{formatNaira(p.designs.price_ngn - p.amount_ngn)}</span>
+              </div>
+              <p role="status" className="body-sm">
+                {s.text}
+              </p>
+            </div>
+          </article>
+        );
+      })}
+      <section className="flex flex-col gap-2">
+        <span className="overline text-muted">Deposit terms</span>
+        <ul className="body-sm flex list-disc flex-col gap-1 pl-5 text-muted">
+          <li>Your deposit is fully refundable if this design isn’t produced.</li>
           <li>The try-on was an AI-generated preview of the style, not the exact fit or fabric.</li>
-          <li>The balance is paid to {campaign.brand_name} when your piece is ready.</li>
+          <li>You pay the balance to {campaign.brand_name} when your piece is ready.</li>
           <li>Payments run in Paystack test mode for this demo. No real money moves.</li>
         </ul>
       </section>
       {designer?.whatsapp_number && (
-        <a className="btn-primary" href={`https://wa.me/${designer.whatsapp_number.replace(/\D/g, "")}`}>
-          WhatsApp {campaign.brand_name}
+        <a
+          className="pw-btn pw-btn--primary pw-btn--block"
+          href={`https://wa.me/${designer.whatsapp_number.replace(/\D/g, "")}`}
+        >
+          <MessageIcon /> WhatsApp {campaign.brand_name}
         </a>
       )}
       {shopperId && <DeletePhotoButton slug={slug} />}
@@ -103,8 +129,14 @@ async function Receipt({ params, searchParams }: PageProps<"/c/[slug]/receipt">)
 
 export default function ReceiptPage(props: PageProps<"/c/[slug]/receipt">) {
   return (
-    <main className="mx-auto flex w-full max-w-md flex-1 flex-col px-4 py-6">
-      <Suspense fallback={<p className="text-muted">Loading your receipt…</p>}>
+    <main className="mx-auto flex w-full max-w-[480px] flex-1 flex-col px-4 py-6 pb-10">
+      <Suspense
+        fallback={
+          <p role="status" className="body flex items-center gap-2 text-muted">
+            <span className="pw-loader" aria-hidden="true" /> Loading your receipt…
+          </p>
+        }
+      >
         <Receipt {...props} />
       </Suspense>
     </main>

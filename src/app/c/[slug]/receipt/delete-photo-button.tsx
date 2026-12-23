@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { Alert, Loader } from "@/components/pw/brand";
+import { TrashIcon } from "@/components/pw/icons";
 
 export function DeletePhotoButton({ slug }: { slug: string }) {
   const [state, setState] = useState<"idle" | "busy" | "done" | "error">("idle");
@@ -13,14 +15,27 @@ export function DeletePhotoButton({ slug }: { slug: string }) {
 
   if (state === "done") {
     return (
-      <p role="status" className="text-sm text-muted">
-        Your photo and previews have been deleted. Your pre-order is not affected.
-      </p>
+      <Alert tone="success" title="Photo deleted">
+        <p>Your photo and previews are gone. Your reservation is not affected.</p>
+      </Alert>
     );
   }
   return (
-    <button className="btn-ghost text-danger" onClick={remove} disabled={state === "busy"}>
-      {state === "error" ? "Try again: delete my photo" : "Delete my photo and previews now"}
-    </button>
+    <div className="flex flex-col gap-2">
+      <button
+        className="pw-btn pw-btn--destructive pw-btn--block"
+        onClick={remove}
+        disabled={state === "busy"}
+        aria-busy={state === "busy"}
+      >
+        {state === "busy" ? <Loader /> : <TrashIcon />}
+        Delete my photo and previews
+      </button>
+      {state === "error" && (
+        <Alert tone="error" title="Your photo wasn’t deleted">
+          <p>Nothing was removed. Check your connection and try again.</p>
+        </Alert>
+      )}
+    </div>
   );
 }

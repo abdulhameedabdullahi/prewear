@@ -91,8 +91,14 @@ async function Campaign({ params }: { params: PageProps<"/c/[slug]">["params"] }
 
 export default function CampaignPage({ params }: PageProps<"/c/[slug]">) {
   return (
-    <main className="mx-auto flex w-full max-w-md flex-1 flex-col px-4 py-6">
-      <Suspense fallback={<p className="text-muted">Loading designs…</p>}>
+    <main className="mx-auto flex w-full max-w-[480px] flex-1 flex-col px-4 py-6 pb-10">
+      <Suspense
+        fallback={
+          <p role="status" className="body flex items-center gap-2 text-muted">
+            <span className="pw-loader" aria-hidden="true" /> Loading the designs…
+          </p>
+        }
+      >
         <Campaign params={params} />
       </Suspense>
     </main>

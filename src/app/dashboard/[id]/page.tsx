@@ -4,7 +4,9 @@ import { Suspense } from "react";
 import { requireDesigner } from "@/lib/auth";
 import { formatDate, formatNaira } from "@/lib/format";
 import { env } from "@/lib/env";
+import { BUCKETS, signedUrl } from "@/lib/supabase/admin";
 import type { Campaign, Design } from "@/lib/campaigns";
+import { CampaignBadge } from "@/components/pw/status";
 import { AddDesignForm } from "./add-design-form";
 import { PublishButton } from "./publish-button";
 import { ShareSheet } from "./share-sheet";
@@ -16,23 +18,32 @@ async function Editor({ params }: { params: PageProps<"/dashboard/[id]">["params
   if (!campaign) notFound();
   const { data } = await supabase.from("designs").select("*").eq("campaign_id", id).order("position");
   const designs = (data ?? []) as Design[];
+  const images = await Promise.all(
+    designs.map((d) => (d.garment_image_path ? signedUrl(BUCKETS.garments, d.garment_image_path).catch(() => null) : null)),
+  );
   const link = `${env().NEXT_PUBLIC_APP_URL}/c/${campaign.slug}`;
 
   return (
-    <div className="flex flex-col gap-6">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <p className="text-sm text-muted">{campaign.brand_name}</p>
-          <h1 className="text-2xl font-semibold">{campaign.title}</h1>
-          <p className="text-sm text-muted">
-            {campaign.status} · {campaign.deposit_pct}% deposit · closes {formatDate(campaign.closes_at)}
-          </p>
+    <div className="flex flex-col gap-8">
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div className="flex flex-col gap-2">
+          <span className="overline text-muted">{campaign.brand_name}</span>
+          <h1 className="h1">{campaign.title}</h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <CampaignBadge status={campaign.status} />
+            <span className="body-sm text-muted">
+              {campaign.deposit_pct}% deposit · closes {formatDate(campaign.closes_at)}
+            </span>
+          </div>
         </div>
         <div className="flex flex-wrap gap-2">
           {campaign.status === "draft" && <PublishButton campaignId={campaign.id} disabled={!designs.length} />}
           {campaign.status !== "draft" && (
-            <Link href={`/dashboard/${campaign.id}/report`} className="btn-primary">
-              Open dashboard
+            <Link
+              href={`/dashboard/${campaign.id}/report`}
+              className={`pw-btn ${campaign.status === "live" ? "pw-btn--secondary" : "pw-btn--primary"}`}
+            >
+              Open demand report
             </Link>
           )}
         </div>
@@ -40,24 +51,40 @@ async function Editor({ params }: { params: PageProps<"/dashboard/[id]">["params
 
       {campaign.status === "live" && <ShareSheet link={link} brand={campaign.brand_name} title={campaign.title} />}
 
-      <section className="flex flex-col gap-3">
-        <h2 className="text-lg font-semibold">Designs ({designs.length}/5)</h2>
-        <ul className="grid gap-3 sm:grid-cols-2">
-          {designs.map((d, i) => (
-            <li key={d.id} className="card flex flex-col gap-1">
-              <span className="text-xs font-semibold text-gold">Design {String.fromCharCode(65 + i)}</span>
-              <h3 className="font-semibold">{d.title}</h3>
-              <p className="text-sm text-muted">
-                {formatNaira(d.price_ngn)} · produce at {d.threshold} deposits
-              </p>
-              <p className="text-sm text-muted">
-                {[...d.colourways, ...d.sizes].join(" · ")}
-                {d.allows_custom ? " · custom measurements" : ""}
-              </p>
-            </li>
-          ))}
-        </ul>
-        {designs.length < 5 && campaign.status !== "closed" && <AddDesignForm campaignId={campaign.id} />}
+      <section className="flex flex-col gap-4">
+        <div className="flex items-center gap-3">
+          <h2 className="h3">Designs</h2>
+          <span className="pw-badge pw-badge--neutral">{designs.length} of 5</span>
+        </div>
+        {designs.length > 0 && (
+          <ul className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4">
+            {designs.map((d, i) => (
+              <li key={d.id} className="pw-card flex flex-col">
+                <div className="pw-figure pw-weave">
+                  {images[i] && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={images[i]} alt={d.title} className="absolute inset-0 size-full object-cover" />
+                  )}
+                </div>
+                <div className="pw-card__body flex-1">
+                  <span className="collection-no text-gold-text">Design {String.fromCharCode(65 + i)}</span>
+                  <h3 className="title">{d.title}</h3>
+                  <p className="body-sm text-muted">
+                    {[...d.colourways, ...d.sizes].join(" · ")}
+                    {d.allows_custom ? " · Made to measure" : ""}
+                  </p>
+                  <div className="mt-auto flex items-baseline justify-between gap-2">
+                    <span className="pw-price">{formatNaira(d.price_ngn)}</span>
+                    <span className="body-sm text-muted">make at {d.threshold}</span>
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+        {designs.length < 5 && campaign.status !== "closed" && (
+          <AddDesignForm campaignId={campaign.id} primary={designs.length === 0} />
+        )}
       </section>
     </div>
   );
@@ -65,7 +92,13 @@ async function Editor({ params }: { params: PageProps<"/dashboard/[id]">["params
 
 export default function CampaignEditorPage({ params }: PageProps<"/dashboard/[id]">) {
   return (
-    <Suspense fallback={<p className="text-muted">Loading campaign…</p>}>
+    <Suspense
+      fallback={
+        <p role="status" className="body flex items-center gap-2 text-muted">
+          <span className="pw-loader" aria-hidden="true" /> Loading campaign…
+        </p>
+      }
+    >
       <Editor params={params} />
     </Suspense>
   );

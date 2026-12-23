@@ -1,13 +1,14 @@
 import Link from "next/link";
+import { Wordmark } from "@/components/pw/brand";
 
 const steps = [
   {
     title: "Share your new designs",
-    body: "Add 2–5 unreleased pieces (Ankara sets, kaftans, agbada, asoebi) and send one link on WhatsApp or Instagram.",
+    body: "Add two to five unreleased pieces (Ankara sets, kaftans, agbada, aso-ebi) and send one link on WhatsApp or Instagram.",
   },
   {
     title: "Customers see them on themselves",
-    body: "Each customer uploads one photo and sees every design on their own body, then says if they'd buy it.",
+    body: "Each customer adds one photo, sees every design on their own body, and tells you if they’d buy it.",
   },
   {
     title: "Make what sells",
@@ -17,47 +18,68 @@ const steps = [
 
 export default function Home() {
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-12 px-4 py-12 sm:py-20">
-      <header className="flex flex-col gap-5">
-        <p className="text-sm font-semibold tracking-widest text-accent uppercase">PreWear</p>
-        <h1 className="text-4xl leading-tight font-semibold sm:text-5xl">
-          Your customers PreWear it.
-          <br />
-          You only make what sells.
-        </h1>
-        <p className="max-w-xl text-lg text-muted">
-          Find out which designs your customers will pay for before you cut fabric. Built for Nigerian
-          labels that sell on WhatsApp and Instagram.
-        </p>
-        <div className="flex flex-wrap gap-3">
-          <Link href="/c/demo" className="btn-primary">
-            Try the demo campaign
-          </Link>
-          <Link href="/signin" className="btn-ghost">
-            Start a campaign
-          </Link>
-        </div>
+    <div className="mx-auto flex w-full max-w-[1200px] flex-1 flex-col px-4 sm:px-10">
+      <header className="flex items-center justify-between py-6">
+        <Wordmark size={28} />
+        <Link href="/signin" className="pw-btn pw-btn--tertiary">
+          Sign in
+        </Link>
       </header>
 
-      <section aria-labelledby="how" className="flex flex-col gap-4">
-        <h2 id="how" className="text-xl font-semibold">
-          How it works
-        </h2>
-        <ol className="grid gap-3 sm:grid-cols-3">
-          {steps.map((s, i) => (
-            <li key={s.title} className="card flex flex-col gap-2">
-              <span className="text-sm font-semibold text-gold">Step {i + 1}</span>
-              <h3 className="font-semibold">{s.title}</h3>
-              <p className="text-sm text-muted">{s.body}</p>
-            </li>
-          ))}
-        </ol>
-      </section>
+      <main className="flex flex-1 flex-col gap-12 pb-12 lg:gap-16">
+        {/* Editorial asymmetry: the headline sits offset on a 12-column grid, with room above it. */}
+        <section className="grid gap-6 pt-12 lg:grid-cols-12 lg:pt-24">
+          <div className="flex flex-col gap-6 lg:col-span-8 lg:col-start-2">
+            <span className="overline text-muted">For Nigerian fashion labels</span>
+            <h1 className="display">
+              Your customers PreWear it.
+              <br />
+              <em className="text-accent">You only make what sells.</em>
+            </h1>
+            <p className="body-lg max-w-xl text-muted">
+              Find out which designs your customers will pay for before you cut fabric. Built for labels that sell on
+              WhatsApp and Instagram.
+            </p>
+            <div className="flex flex-wrap gap-3">
+              <Link href="/c/demo" className="pw-btn pw-btn--primary">
+                See the demo campaign
+              </Link>
+              <Link href="/signin" className="pw-btn pw-btn--secondary">
+                Start a campaign
+              </Link>
+            </div>
+          </div>
+        </section>
 
-      <footer className="mt-auto text-sm text-muted">
-        Try-ons are AI-generated previews powered by Clothsy AI. They show style, not exact fit or fabric.
+        <span aria-hidden="true" className="pw-stitch pw-stitch--line" />
+
+        <section aria-labelledby="how" className="grid gap-6 lg:grid-cols-12">
+          <div className="flex flex-col gap-2 lg:col-span-3">
+            <span className="overline text-muted">How it works</span>
+            <h2 id="how" className="h2">
+              Three steps, one link.
+            </h2>
+          </div>
+          <ol className="grid gap-4 sm:grid-cols-3 lg:col-span-9">
+            {steps.map((s, i) => (
+              <li key={s.title} className="pw-card">
+                <div className="pw-card__body gap-2! p-6!">
+                  <span className="collection-no text-gold-text">
+                    No. {String(i + 1).padStart(2, "0")} / {String(steps.length).padStart(2, "0")}
+                  </span>
+                  <h3 className="title">{s.title}</h3>
+                  <p className="body-sm text-muted">{s.body}</p>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </section>
+      </main>
+
+      <footer className="caption border-t border-line py-6 text-muted">
+        Try-ons are AI-generated previews made with Clothsy AI. They show the style, not the exact fit or fabric.
         Deposits run in Paystack test mode.
       </footer>
-    </main>
+    </div>
   );
 }

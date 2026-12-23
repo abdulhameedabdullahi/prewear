@@ -1,0 +1,235 @@
+/* PreWear tokens — copied from PreWear-design kit/PreWear/tokens.css. Fonts point at next/font variables set in layout.tsx. */
+:root, [data-theme="light"] {
+  --paper: #f5f0e8; /* Brand base: Warm Paper. Reach it through surface-page, not directly. */
+  --ink: #25211f; /* Brand base: Ink. Reach it through text-primary and surface-inverse. */
+  --oxblood: #803b43; /* Brand base: Oxblood, the signature. Reach it through accent. */
+  --gold: #b99a70; /* Brand base: Muted Gold. Decorative only (fine rules, stitch marks, collection numerals 24px+ on ink). Never body text on paper: 2.3:1. For gold words use gold-text. */
+  --stone: #d8cfc2; /* Brand base: Stone. Reach it through line. */
+  --indigo: #2e3f6b; /* Brand base: Adire indigo. Reach it through status-info; textile artwork in empty states. */
+  --surface-page: var(--paper); /* Page ground everywhere: campaign pages, dashboard, editorial sections. */
+  --surface-raised: #fbf8f3; /* Cards, inputs, sheets that sit on surface-page. */
+  --surface-sunken: #ede6da; /* Image placeholders, progress tracks, quiet wells, secondary-button hover. */
+  --surface-inverse: var(--ink); /* Inverse blocks: the AI-preview label, footer, tooltips. Text on it: text-inverse. */
+  --text-primary: var(--ink); /* Headlines and body on surface-page, surface-raised, surface-sunken (14:1 light, 15:1 dark). */
+  --text-muted: #6b625a; /* Secondary copy, help text, meta lines on surface-page, surface-raised, surface-sunken (4.8:1+ both themes). */
+  --text-inverse: var(--paper); /* Text on surface-inverse. */
+  --accent: var(--oxblood); /* Primary buttons, selected states, links, the recommendation card. Text in accent on surface-page/raised: 7:1 light, 5.4:1 dark. */
+  --accent-hover: #6a2f36; /* Hover and pressed fill of accent buttons; keeps on-accent text readable. */
+  --accent-subtle: #f1e3e2; /* Tinted ground for accent badges and selected rows; accent text on it reads 6.4:1 light, 4.6:1 dark. */
+  --on-accent: #fbf8f3; /* Text and icons on accent and accent-hover fills (7.5:1 light, 5:1 dark). */
+  --gold-text: #7a6142; /* Gold when it must be read: collection numbers, small editorial labels on surface-page/raised (5.1:1 light, 7.1:1 dark). */
+  --campaign-accent: var(--accent); /* A designer's own campaign colour; defaults to accent. Override per campaign, only on cover artwork and the campaign header rule; check 3:1 against surface-page before saving. */
+  --line: var(--stone); /* Hairline dividers and card borders (decorative, not for controls). */
+  --line-strong: #8c8378; /* Borders of inputs, chips, upload zones and secondary buttons: 3.3:1 on surface-page light, 3.1:1 on surface-raised dark. */
+  --focus: var(--ink); /* 2px focus ring, offset 2px, on every interactive element. */
+  --status-success: #2f6b4f; /* Paid, confirmed, threshold met. Always with a word or check icon. */
+  --status-success-subtle: #e3eee7; /* Ground for success badges and alerts (success text 5.3:1 light, 6.6:1 dark). */
+  --status-warning: #8a5a00; /* Closing soon, low photo quality, credit cap near. Always with a word or icon. */
+  --status-warning-subtle: #f6ead2; /* Ground for warning badges and alerts. */
+  --status-error: #a3261e; /* Errors, failed payments, destructive actions. Differs from accent in role: always with an icon and words. */
+  --status-error-subtle: #f6e0dd; /* Ground for error badges and alerts. */
+  --status-info: var(--indigo); /* Neutral notices, refund in progress, test-mode banners. */
+  --status-info-subtle: #e2e6f0; /* Ground for info badges and alerts. */
+  --shadow-float: 0 8px 24px rgba(37,33,31,0.10); /* Bottom sheets, menus, the sticky pre-order bar. */
+  --shadow-lift: 0 1px 2px rgba(37,33,31,0.06); /* Product card hover only. */
+}
+[data-theme="dark"] {
+  --surface-page: #1e1b19;
+  --surface-raised: #2a2522;
+  --surface-sunken: #171412;
+  --surface-inverse: var(--paper);
+  --text-primary: var(--paper);
+  --text-muted: #b3a99c;
+  --text-inverse: var(--ink);
+  --accent: #c97b84;
+  --accent-hover: #d8949c;
+  --accent-subtle: #3a2326;
+  --on-accent: var(--ink);
+  --gold-text: #c9ae86;
+  --campaign-accent: var(--accent);
+  --line: #3a3430;
+  --line-strong: #7a7068;
+  --focus: var(--paper);
+  --status-success: #7cc49f;
+  --status-success-subtle: #1f3328;
+  --status-warning: #e0b055;
+  --status-warning-subtle: #3a2e14;
+  --status-error: #f08a80;
+  --status-error-subtle: #3d1d1a;
+  --status-info: #8fa4db;
+  --status-info-subtle: #1e2538;
+  --shadow-float: 0 8px 24px rgba(0,0,0,0.45);
+  --shadow-lift: 0 1px 2px rgba(0,0,0,0.4);
+}
+/* Customer flow: follow the phone's setting. Same values as the Ink theme above. */
+@media (prefers-color-scheme: dark) {
+  [data-theme="auto"] {
+    --surface-page: #1e1b19;
+    --surface-raised: #2a2522;
+    --surface-sunken: #171412;
+    --surface-inverse: var(--paper);
+    --text-primary: var(--paper);
+    --text-muted: #b3a99c;
+    --text-inverse: var(--ink);
+    --accent: #c97b84;
+    --accent-hover: #d8949c;
+    --accent-subtle: #3a2326;
+    --on-accent: var(--ink);
+    --gold-text: #c9ae86;
+    --campaign-accent: var(--accent);
+    --line: #3a3430;
+    --line-strong: #7a7068;
+    --focus: var(--paper);
+    --status-success: #7cc49f;
+    --status-success-subtle: #1f3328;
+    --status-warning: #e0b055;
+    --status-warning-subtle: #3a2e14;
+    --status-error: #f08a80;
+    --status-error-subtle: #3d1d1a;
+    --status-info: #8fa4db;
+    --status-info-subtle: #1e2538;
+    --shadow-float: 0 8px 24px rgba(0,0,0,0.45);
+    --shadow-lift: 0 1px 2px rgba(0,0,0,0.4);
+    color-scheme: dark;
+  }
+}
+[data-theme="dark"] { color-scheme: dark; }
+:root {
+  --space-0-5: 4px; /* Icon-to-text gap, tight badge padding. */
+  --space-1: 8px; /* Base unit. Chip gaps, label-to-input. */
+  --space-2: 16px; /* Mobile page gutters, card padding on phones. */
+  --space-3: 24px; /* Card padding, button horizontal padding. */
+  --space-4: 32px; /* Recommendation card padding, gaps between cards. */
+  --space-5: 40px; /* Desktop gutters. */
+  --space-6: 48px; /* Gap between page sections on phones. */
+  --space-8: 64px; /* Gap between page sections on desktop. */
+  --space-12: 96px; /* Editorial breathing room above hero titles. */
+  --radius-sm: 6px; /* Badges, chips, the AI-preview label. */
+  --radius-md: 8px; /* Buttons, inputs, small cards. */
+  --radius-lg: 12px; /* Product cards, sheets, image frames. */
+  --radius-xl: 16px; /* Recommendation card, large campaign images. */
+  --radius-full: 9999px; /* Colour swatches and avatars only. Never containers. */
+  --font-display: var(--font-playfair), Georgia, "Times New Roman", serif;
+  --font-sans: var(--font-dm-sans), system-ui, -apple-system, "Segoe UI", sans-serif;
+  --text-display: 400 56px/60px var(--font-display); /* Hero lines on landing and campaign covers. 72px/76px from 1024px wide. */
+  --text-h1: 400 40px/46px var(--font-display); /* Page titles, the recommendation headline. 48px/54px on desktop. */
+  --text-h2: 400 32px/38px var(--font-display); /* Section titles, campaign names. */
+  --text-h3: 500 24px/30px var(--font-display); /* Design names in galleries, card headlines. */
+  --text-title: 500 20px/26px var(--font-display); /* Design names on product cards and in tables. */
+  --text-numeral: 400 48px/48px var(--font-display); /* Big dashboard numbers: deposits, naira committed. Lining figures. */
+  --text-collection-no: italic 400 16px/22px var(--font-display); /* Collection numbering in italic: No. 02 / 04. */
+  --text-h4: 600 18px/26px var(--font-sans); /* UI headings inside cards and sheets. */
+  --text-body-lg: 400 18px/28px var(--font-sans); /* Lead paragraphs, consent explanations. */
+  --text-body: 400 16px/24px var(--font-sans); /* Default body and input text (16px stops iOS zoom). */
+  --text-body-sm: 400 14px/20px var(--font-sans); /* Meta lines, help text, table cells. */
+  --text-label: 500 14px/20px var(--font-sans); /* Form labels, chip text. */
+  --text-button: 600 15px/20px var(--font-sans); /* Every button label, sentence case. */
+  --text-caption: 500 12px/16px var(--font-sans); /* Image captions, the AI-generated preview label, legal small print. */
+  --text-overline: 600 11px/16px var(--font-sans); /* Section labels set in capitals (text-transform in CSS). */
+}
+.display {
+  font-family: var(--font-display);
+  font-size: 56px;
+  line-height: 60px;
+  font-weight: 400;
+  letter-spacing: -0.015em;
+}
+.h1 {
+  font-family: var(--font-display);
+  font-size: 40px;
+  line-height: 46px;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
+.h2 {
+  font-family: var(--font-display);
+  font-size: 32px;
+  line-height: 38px;
+  font-weight: 400;
+  letter-spacing: -0.005em;
+}
+.h3 {
+  font-family: var(--font-display);
+  font-size: 24px;
+  line-height: 30px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.title {
+  font-family: var(--font-display);
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.numeral {
+  font-family: var(--font-display);
+  font-size: 48px;
+  line-height: 48px;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
+.collection-no {
+  font-family: var(--font-display);
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 400;
+  letter-spacing: 0;
+  font-style: italic;
+}
+.h4 {
+  font-family: var(--font-sans);
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.body-lg {
+  font-family: var(--font-sans);
+  font-size: 18px;
+  line-height: 28px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.body {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.body-sm {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.label {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.button {
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.caption {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+.overline {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+}

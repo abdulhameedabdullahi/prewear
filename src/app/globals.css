@@ -1,49 +1,42 @@
 @import "tailwindcss";
-
-:root {
-  --background: #fbf7f1;
-  --surface: #ffffff;
-  --foreground: #1c1712;
-  --muted: #6b6258;
-  --line: #e7ded2;
-  --accent: #0f6b4f; /* emerald */
-  --accent-contrast: #ffffff;
-  --gold: #c98b1d;
-  --danger: #b42318;
-}
+/* PreWear design kit. Tokens sit in the base layer and component classes in the
+   components layer, so Tailwind utilities can still override them. */
+@import "./styles/tokens.css" layer(base);
+@import "./styles/components.css" layer(components);
 
 @theme inline {
-  --color-background: var(--background);
-  --color-surface: var(--surface);
-  --color-foreground: var(--foreground);
-  --color-muted: var(--muted);
-  --color-line: var(--line);
+  --font-display: var(--font-playfair), Georgia, "Times New Roman", serif;
+  --font-sans: var(--font-dm-sans), system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  --color-page: var(--surface-page);
+  --color-raised: var(--surface-raised);
+  --color-sunken: var(--surface-sunken);
+  --color-inverse: var(--surface-inverse);
+  --color-ink: var(--text-primary);
+  --color-muted: var(--text-muted);
+  --color-on-inverse: var(--text-inverse);
   --color-accent: var(--accent);
-  --color-accent-contrast: var(--accent-contrast);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-subtle: var(--accent-subtle);
+  --color-on-accent: var(--on-accent);
   --color-gold: var(--gold);
-  --color-danger: var(--danger);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-gold-text: var(--gold-text);
+  --color-campaign: var(--campaign-accent);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-focus: var(--focus);
+  --color-success: var(--status-success);
+  --color-success-subtle: var(--status-success-subtle);
+  --color-warning: var(--status-warning);
+  --color-warning-subtle: var(--status-warning-subtle);
+  --color-error: var(--status-error);
+  --color-error-subtle: var(--status-error-subtle);
+  --color-info: var(--status-info);
+  --color-info-subtle: var(--status-info-subtle);
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-}
-
-/* Tap targets ≥ 44 px (PRD: Mobile) */
-@utility btn {
-  @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-full px-5 font-medium transition disabled:opacity-50;
-}
-@utility btn-primary {
-  @apply btn bg-accent text-accent-contrast hover:brightness-110;
-}
-@utility btn-ghost {
-  @apply btn border border-line bg-surface hover:bg-background;
-}
-@utility field {
-  @apply min-h-11 w-full rounded-xl border border-line bg-surface px-3 py-2 outline-none focus:border-accent focus:ring-2 focus:ring-accent/20;
-}
-@utility card {
-  @apply rounded-2xl border border-line bg-surface p-4;
-}

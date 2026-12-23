@@ -3,6 +3,20 @@
 import { useEffect, useRef, useState } from "react";
 import { formatNaira } from "@/lib/format";
 import { PhotoError, preparePhoto } from "@/lib/client/resize";
+import { Alert, Loader } from "@/components/pw/brand";
+import { BottomSheet, FittingRoom, TryOnReveal, type RoomItem } from "@/components/pw/try-on";
+import {
+  CalendarIcon,
+  CameraIcon,
+  CheckIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  EyeIcon,
+  ImageIcon,
+  LockIcon,
+  MessageIcon,
+  SendIcon,
+} from "@/components/pw/icons";
 
 export type PublicDesign = {
   id: string;
@@ -40,6 +54,8 @@ const api = async (url: string, init?: RequestInit) => {
   return { ok: res.ok, status: res.status, body };
 };
 
+const no = (n: number, of: number) => `No. ${String(n).padStart(2, "0")} / ${String(of).padStart(2, "0")}`;
+
 export function CustomerFlow(props: Props) {
   const [step, setStep] = useState<Step>("intro");
   const [tryons, setTryons] = useState<Record<string, TryOnState>>({});
@@ -72,19 +88,32 @@ export function CustomerFlow(props: Props) {
 
   if (props.status === "closed") {
     return (
-      <div className="card">
-        <h1 className="text-xl font-semibold">{props.title}</h1>
-        <p className="mt-2 text-muted">This campaign has closed. Thank you for your interest in {props.brand}.</p>
-      </div>
+      <section className="pw-card">
+        <div className="pw-card__body gap-3! p-6!">
+          <span className="overline text-muted">{props.brand}</span>
+          <h1 className="h2">{props.title}</h1>
+          <p className="body text-muted">This campaign has closed. Thank you for your interest in {props.brand}.</p>
+        </div>
+      </section>
     );
   }
 
   return (
-    <div className="flex flex-col gap-5">
-      <header>
-        <p className="text-sm font-semibold text-accent">{props.brand}</p>
-        <h1 className="text-2xl font-semibold">{props.title}</h1>
-      </header>
+    <div className="flex flex-col gap-6">
+      {step === "intro" ? (
+        <header className="flex flex-col gap-3 pt-6">
+          <span className="overline text-muted">{props.brand}</span>
+          <h1 className="font-display text-[44px]/[48px] font-normal tracking-[-0.015em] sm:text-[56px]/[60px]">
+            {props.title}
+          </h1>
+          <span aria-hidden="true" className="pw-stitch w-24" style={{ color: "var(--campaign-accent)" }} />
+        </header>
+      ) : (
+        <header className="flex flex-col gap-1">
+          <span className="overline text-muted">{props.brand}</span>
+          <p className="title">{props.title}</p>
+        </header>
+      )}
 
       {step === "intro" && <Intro {...props} onStart={() => setStep("consent")} />}
       {step === "consent" && <Consent {...props} onDone={() => setStep("photo")} />}
@@ -97,28 +126,45 @@ export function CustomerFlow(props: Props) {
 function Intro({ designs, depositPct, onStart }: Props & { onStart: () => void }) {
   return (
     <>
-      <p className="text-muted">
-        These designs aren&apos;t made yet. See each one on yourself, tell us what you&apos;d buy, and reserve with a
+      <p className="body-lg text-muted">
+        These designs aren&apos;t made yet. See each one on you, say what you&apos;d buy, and reserve yours with a
         refundable {depositPct}% deposit.
       </p>
-      <ul className="grid grid-cols-2 gap-3">
-        {designs.map((d) => (
-          <li key={d.id} className="card flex flex-col gap-2 p-2">
-            {d.garmentUrl && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={d.garmentUrl} alt={d.title} className="aspect-[3/4] w-full rounded-xl object-cover" />
-            )}
-            <p className="text-sm font-medium">{d.title}</p>
-            <p className="text-sm text-muted">{formatNaira(d.priceNgn)}</p>
-          </li>
-        ))}
+      <ul className="grid grid-cols-2 gap-4">
+        {designs.map((d, i) => {
+          const sizes = d.sizes.length > 1 ? `${d.sizes[0]}–${d.sizes[d.sizes.length - 1]}` : d.sizes[0];
+          const meta = [
+            d.colourways.length ? `${d.colourways.length} colour${d.colourways.length === 1 ? "" : "s"}` : null,
+            sizes,
+            d.allowsCustom ? "Made to measure" : null,
+          ].filter(Boolean);
+          return (
+            <li key={d.id} className="pw-card flex flex-col">
+              <div className="pw-figure pw-weave">
+                {d.garmentUrl && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={d.garmentUrl} alt={d.title} className="absolute inset-0 size-full object-cover" />
+                )}
+              </div>
+              <div className="pw-card__body flex-1">
+                <span className="collection-no text-gold-text">{no(i + 1, designs.length)}</span>
+                <h2 className="title">{d.title}</h2>
+                {meta.length > 0 && <p className="body-sm text-muted">{meta.join(" · ")}</p>}
+                <p className="pw-price mt-auto">{formatNaira(d.priceNgn)}</p>
+              </div>
+            </li>
+          );
+        })}
       </ul>
-      <button className="btn-primary sticky bottom-4" onClick={onStart}>
+      <button className="pw-btn pw-btn--primary pw-btn--block sticky bottom-4 shadow-[var(--shadow-float)]" onClick={onStart}>
         See them on you
       </button>
     </>
   );
 }
+
+// One icon per consent point, in the order lib/consent.ts writes them.
+const consentIcons = [EyeIcon, SendIcon, ImageIcon, LockIcon, CalendarIcon];
 
 function Consent({ slug, consent, onDone }: Props & { onDone: () => void }) {
   const [adult, setAdult] = useState(false);
@@ -134,41 +180,60 @@ function Consent({ slug, consent, onDone }: Props & { onDone: () => void }) {
       body: JSON.stringify({ ageConfirmed: adult, consent: agree, consentTextVersion: consent.version }),
     });
     setBusy(false);
-    if (!ok) return setError(body.error ?? "Could not save your consent");
+    if (!ok) return setError(body.error ?? "We couldn’t save your answer. Try again.");
     onDone();
   }
 
   return (
-    <section className="card flex flex-col gap-4" aria-labelledby="consent-title">
-      <h2 id="consent-title" className="text-lg font-semibold">
-        Before you upload a photo
-      </h2>
-      <ul className="flex list-disc flex-col gap-2 pl-5 text-sm">
-        {consent.points.map((p) => (
-          <li key={p}>{p}</li>
-        ))}
-      </ul>
-      <label className="flex min-h-11 items-center gap-3">
-        <input type="checkbox" className="size-5" checked={adult} onChange={(e) => setAdult(e.target.checked)} />
-        <span>I am 18 or older</span>
-      </label>
-      <label className="flex min-h-11 items-center gap-3">
-        <input type="checkbox" className="size-5" checked={agree} onChange={(e) => setAgree(e.target.checked)} />
-        <span>I agree to my photo being used this way</span>
-      </label>
-      <button className="btn-primary" disabled={!adult || !agree || busy} onClick={submit}>
-        Continue
-      </button>
-      {error && (
-        <p className="text-sm text-danger" role="alert">
-          {error}
-        </p>
-      )}
+    <section className="pw-card" aria-labelledby="consent-title">
+      <div className="pw-card__body gap-4! p-6!">
+        <span className="overline text-muted">Before you upload</span>
+        <h2 id="consent-title" className="h2">
+          Your photo stays yours.
+        </h2>
+        <ul className="flex flex-col gap-3.5">
+          {consent.points.map((p, i) => {
+            const Icon = consentIcons[i] ?? LockIcon;
+            return (
+              <li key={p} className="body flex items-start gap-3">
+                <span className="mt-0.5 text-accent">
+                  <Icon />
+                </span>
+                <span>{p}</span>
+              </li>
+            );
+          })}
+        </ul>
+        <span aria-hidden="true" className="pw-stitch pw-stitch--line" />
+        <label className="pw-check">
+          <input type="checkbox" checked={adult} onChange={(e) => setAdult(e.target.checked)} />
+          <span>I’m 18 or older</span>
+        </label>
+        <label className="pw-check">
+          <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} />
+          <span>I agree to my photo being used this way</span>
+        </label>
+        <button
+          className="pw-btn pw-btn--primary pw-btn--block"
+          disabled={!adult || !agree || busy}
+          aria-busy={busy}
+          onClick={submit}
+        >
+          {busy && <Loader />}
+          Continue
+        </button>
+        {(!adult || !agree) && <p className="caption text-center text-muted">Tick both boxes to continue.</p>}
+        {error && (
+          <Alert tone="error" title="Your answer wasn’t saved">
+            <p>{error}</p>
+          </Alert>
+        )}
+      </div>
     </section>
   );
 }
 
-function PhotoStep({ slug, samples, onDone }: Props & { onDone: () => void }) {
+function PhotoStep({ slug, samples, consent, onDone }: Props & { onDone: () => void }) {
   const [problems, setProblems] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const cameraRef = useRef<HTMLInputElement>(null);
@@ -190,7 +255,7 @@ function PhotoStep({ slug, samples, onDone }: Props & { onDone: () => void }) {
       if (!ok) return setProblems(body.problems ?? [body.error ?? "Upload failed. Try again."]);
       onDone();
     } catch (e) {
-      setProblems([e instanceof PhotoError ? e.message : "Could not read that photo. Try another one."]);
+      setProblems([e instanceof PhotoError ? e.message : "We couldn’t read that photo. Try another one."]);
     } finally {
       setBusy(false);
     }
@@ -204,7 +269,7 @@ function PhotoStep({ slug, samples, onDone }: Props & { onDone: () => void }) {
       body: JSON.stringify({ samplePhotoId: id }),
     });
     setBusy(false);
-    if (!ok) return setProblems([body.error ?? "Could not use that sample"]);
+    if (!ok) return setProblems([body.error ?? "We couldn’t use that sample. Try another one."]);
     onDone();
   }
 
@@ -215,41 +280,58 @@ function PhotoStep({ slug, samples, onDone }: Props & { onDone: () => void }) {
   };
 
   return (
-    <section className="card flex flex-col gap-4">
-      <h2 className="text-lg font-semibold">Add one photo of yourself</h2>
-      <ul className="list-disc pl-5 text-sm text-muted">
-        <li>Just you in the photo, standing</li>
-        <li>Full body or from the knees up</li>
-        <li>Good light, plain background if you can</li>
-      </ul>
+    <section className="flex flex-col gap-5">
+      <h2 className="h2">Add one photo of you.</h2>
       <input ref={cameraRef} type="file" accept="image/jpeg,image/png" capture="user" hidden onChange={onFile} />
       <input ref={galleryRef} type="file" accept="image/jpeg,image/png" hidden onChange={onFile} />
-      <div className="grid grid-cols-2 gap-2">
-        <button className="btn-primary" disabled={busy} onClick={() => cameraRef.current?.click()}>
-          Take photo
-        </button>
-        <button className="btn-ghost" disabled={busy} onClick={() => galleryRef.current?.click()}>
-          From gallery
-        </button>
+      <div className="pw-upload gap-3!">
+        <span className="text-accent">
+          <CameraIcon />
+        </span>
+        <span className="h4">Add a photo of you</span>
+        <span className="body-sm text-muted">
+          Just you, standing, full body or from the knees up. Face a window or bright light, plain background if you
+          can. JPG or PNG.
+        </span>
+        <div className="grid w-full grid-cols-2 gap-2">
+          <button className="pw-btn pw-btn--secondary" disabled={busy} onClick={() => cameraRef.current?.click()}>
+            Take a photo
+          </button>
+          <button className="pw-btn pw-btn--secondary" disabled={busy} onClick={() => galleryRef.current?.click()}>
+            From gallery
+          </button>
+        </div>
+        {busy && (
+          <p role="status" className="body-sm flex items-center gap-2 text-muted">
+            <Loader /> Checking your photo…
+          </p>
+        )}
       </div>
-      {busy && (
-        <p role="status" className="text-sm text-muted">
-          Checking your photo…
-        </p>
-      )}
       {problems.length > 0 && (
-        <ul role="alert" className="flex flex-col gap-1 text-sm text-danger">
-          {problems.map((p) => (
-            <li key={p}>{p}</li>
-          ))}
-        </ul>
+        <Alert tone="warning" title="Let’s try another photo">
+          <ul className="flex flex-col gap-1">
+            {problems.map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
+        </Alert>
       )}
+      <p className="body-sm flex items-center gap-2 text-muted">
+        <LockIcon /> Only you can see your photo. It’s deleted on {consent.deleteOn}.
+      </p>
       {samples.length > 0 && (
-        <div className="flex flex-col gap-2 border-t border-line pt-4">
-          <p className="text-sm font-medium">Or try the demo with a sample model (no credits used)</p>
+        <div className="flex flex-col gap-3">
+          <span aria-hidden="true" className="pw-stitch pw-stitch--line" />
+          <span className="overline text-muted">Or use a sample model</span>
+          <p className="body-sm text-muted">For the demo. No try-on credits are used.</p>
           <div className="grid grid-cols-3 gap-2">
             {samples.map((s) => (
-              <button key={s.id} disabled={busy} onClick={() => pickSample(s.id)} className="flex flex-col gap-1 text-left text-xs">
+              <button
+                key={s.id}
+                disabled={busy}
+                onClick={() => pickSample(s.id)}
+                className="caption flex flex-col gap-1 rounded-lg text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-45"
+              >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={s.url} alt={`Sample model ${s.name}`} className="aspect-[3/4] w-full rounded-lg object-cover" />
                 {s.name}
@@ -269,6 +351,8 @@ function Gallery({
   setTryons,
   designerWhatsapp,
   brand,
+  depositPct,
+  consent,
 }: Props & { tryons: Record<string, TryOnState>; setTryons: React.Dispatch<React.SetStateAction<Record<string, TryOnState>>> }) {
   const [index, setIndex] = useState(0);
   const design = designs[index];
@@ -289,71 +373,121 @@ function Gallery({
     return () => clearTimeout(timer);
   }, [tryons, setTryons]);
 
-  const done = Object.values(tryons).filter((t) => t.status === "done").length;
+  const roomItems: RoomItem[] = designs.map((d) => ({
+    id: d.id,
+    title: d.title,
+    state: tryons[d.id]?.status === "done" ? "ready" : tryons[d.id]?.status === "failed" ? "failed" : "now",
+  }));
+  const ready = roomItems.filter((r) => r.state === "ready").length;
 
   return (
     <section className="flex flex-col gap-4">
-      <p className="text-sm text-muted" role="status" aria-live="polite">
-        {done < designs.length ? `Dressing you… ${done} of ${designs.length} ready` : "All designs ready"}
+      <p className="sr-only" role="status" aria-live="polite">
+        {ready} of {designs.length} looks ready
       </p>
-      <nav className="flex gap-2 overflow-x-auto" aria-label="Designs">
-        {designs.map((d, i) => (
-          <button
-            key={d.id}
-            onClick={() => setIndex(i)}
-            className={`btn shrink-0 border text-sm ${i === index ? "border-accent bg-accent/10" : "border-line"}`}
-            aria-current={i === index}
-          >
-            {d.label} {tryons[d.id]?.status === "done" ? "✓" : ""}
-          </button>
-        ))}
-      </nav>
       {design && (
-        <DesignCard key={design.id} slug={slug} design={design} tryon={tryons[design.id]} />
+        <DesignCard
+          key={design.id}
+          slug={slug}
+          brand={brand}
+          depositPct={depositPct}
+          design={design}
+          tryon={tryons[design.id]}
+          position={index + 1}
+          total={designs.length}
+          roomItems={roomItems}
+          deleteOn={consent.deleteOn}
+          onOpen={(id) => setIndex(designs.findIndex((d) => d.id === id))}
+          onPrev={index > 0 ? () => setIndex(index - 1) : undefined}
+          onNext={index < designs.length - 1 ? () => setIndex(index + 1) : undefined}
+        />
       )}
-      <div className="flex justify-between">
-        <button className="btn-ghost" disabled={index === 0} onClick={() => setIndex(index - 1)}>
-          ← Previous
-        </button>
-        <button className="btn-ghost" disabled={index === designs.length - 1} onClick={() => setIndex(index + 1)}>
-          Next →
-        </button>
-      </div>
       {designerWhatsapp && (
-        <a className="text-center text-sm text-accent underline" href={`https://wa.me/${designerWhatsapp.replace(/\D/g, "")}`}>
-          Questions? WhatsApp {brand}
+        <a
+          className="pw-btn pw-btn--tertiary self-center"
+          href={`https://wa.me/${designerWhatsapp.replace(/\D/g, "")}`}
+        >
+          <MessageIcon /> Questions? WhatsApp {brand}
         </a>
       )}
     </section>
   );
 }
 
-function DesignCard({ slug, design, tryon }: { slug: string; design: PublicDesign; tryon?: TryOnState }) {
-  const [choice, setChoice] = useState<"buy" | "maybe" | "no" | null>(null);
+type Choice = "buy" | "maybe" | "no";
+const reactionLabel: Record<Choice, string> = { buy: "I’d buy this", maybe: "Maybe", no: "Not for me" };
+
+/** "I'd buy this" is the only primary; the chosen answer keeps its fill and shows a check. */
+function ReactionButton({ choice, current, onPick }: { choice: Choice; current: Choice | null; onPick: (c: Choice) => void }) {
+  return (
+    <button
+      onClick={() => onPick(choice)}
+      aria-pressed={current === choice}
+      className={`pw-btn ${choice === "buy" ? "pw-btn--primary pw-btn--block" : "pw-btn--secondary"}`}
+    >
+      {current === choice && <CheckIcon />}
+      {reactionLabel[choice]}
+    </button>
+  );
+}
+
+function DesignCard({
+  slug,
+  brand,
+  depositPct,
+  design,
+  tryon,
+  position,
+  total,
+  roomItems,
+  deleteOn,
+  onOpen,
+  onPrev,
+  onNext,
+}: {
+  slug: string;
+  brand: string;
+  depositPct: number;
+  design: PublicDesign;
+  tryon?: TryOnState;
+  position: number;
+  total: number;
+  roomItems: RoomItem[];
+  deleteOn: string;
+  onOpen: (id: string) => void;
+  onPrev?: () => void;
+  onNext?: () => void;
+}) {
+  const [choice, setChoice] = useState<Choice | null>(null);
   const [colour, setColour] = useState(design.colourways[0] ?? "");
   const [size, setSize] = useState(design.sizes[0] ?? "");
   const [custom, setCustom] = useState(false);
   const [m, setM] = useState({ bust: "", waist: "", hip: "", length: "" });
-  const [showDeposit, setShowDeposit] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [paying, setPaying] = useState(false);
   const [error, setError] = useState("");
 
+  const done = tryon?.status === "done" && tryon.resultUrl;
   const measurements = custom
     ? { bust: Number(m.bust), waist: Number(m.waist), hip: Number(m.hip), length: Number(m.length) }
     : undefined;
 
-  async function react(c: "buy" | "maybe" | "no") {
+  // The variant is chosen in the sheet after "I'd buy this", so reactions carry no colour or size;
+  // the deposit records the real choice.
+  async function react(c: Choice) {
     setChoice(c);
+    if (c === "buy") setSheetOpen(true);
     await api(`/api/c/${slug}/reactions`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ designId: design.id, choice: c, colour: colour || undefined, size: custom ? undefined : size || undefined, measurements }),
+      body: JSON.stringify({ designId: design.id, choice: c }),
     });
-    if (c === "buy") setShowDeposit(true);
   }
 
   async function deposit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError("");
+    setPaying(true);
     const f = new FormData(e.currentTarget);
     const { ok, body } = await api(`/api/c/${slug}/preorders`, {
       method: "POST",
@@ -368,98 +502,238 @@ function DesignCard({ slug, design, tryon }: { slug: string; design: PublicDesig
         measurements,
       }),
     });
-    if (!ok) return setError(body.error ?? "Could not start the deposit");
+    if (!ok) {
+      setPaying(false);
+      return setError(body.error ?? "Try again in a moment.");
+    }
     window.location.assign(body.authorizationUrl);
   }
 
   return (
-    <article className="card flex flex-col gap-4">
-      <div className="grid grid-cols-2 gap-2">
-        <figure className="flex flex-col gap-1">
+    <article className="flex flex-col gap-4">
+      <div className="flex items-center justify-between">
+        {done ? (
+          <span className="overline text-accent">Your look is ready</span>
+        ) : (
+          <span className="overline text-muted">{design.label}</span>
+        )}
+        <span className="body-sm text-muted">
+          {position} of {total}
+        </span>
+      </div>
+
+      {done ? (
+        <TryOnReveal resultUrl={tryon.resultUrl!} garmentUrl={design.garmentUrl} designTitle={design.title} />
+      ) : tryon?.status === "failed" ? (
+        <>
+          <Alert tone="error" title="This preview didn’t work">
+            <p>{tryon.error ?? "Try a different photo: one person, standing, in good light."}</p>
+          </Alert>
           {design.garmentUrl && (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={design.garmentUrl} alt={`${design.title} on its own`} className="aspect-[3/4] w-full rounded-xl object-cover" />
-          )}
-          <figcaption className="text-xs text-muted">The design</figcaption>
-        </figure>
-        <figure className="flex flex-col gap-1">
-          {tryon?.status === "done" && tryon.resultUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={tryon.resultUrl} alt={`AI-generated preview of you wearing ${design.title}`} className="aspect-[3/4] w-full rounded-xl object-cover" />
-          ) : (
-            <div className="flex aspect-[3/4] w-full items-center justify-center rounded-xl bg-background p-3 text-center text-sm text-muted">
-              {tryon?.status === "failed" ? (tryon.error ?? "This one didn't work. Try a different photo.") : "Dressing you… almost there"}
+            <div className="pw-figure pw-weave overflow-hidden rounded-lg">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={design.garmentUrl} alt={`${design.title}, the designer’s photo`} className="absolute inset-0 size-full object-cover" />
             </div>
           )}
-          <figcaption className="text-xs text-muted">On you · AI-generated preview</figcaption>
-        </figure>
-      </div>
-
-      <div>
-        <h2 className="text-lg font-semibold">{design.title}</h2>
-        <p className="text-muted">
-          {formatNaira(design.priceNgn)} · deposit {formatNaira(design.depositNgn)}
-        </p>
-        {design.description && <p className="mt-1 text-sm">{design.description}</p>}
-      </div>
-
-      {design.colourways.length > 0 && (
-        <fieldset className="flex flex-wrap gap-2">
-          <legend className="mb-1 text-sm font-medium">Colour</legend>
-          {design.colourways.map((c) => (
-            <button key={c} type="button" onClick={() => setColour(c)} className={`btn border text-sm ${colour === c ? "border-accent bg-accent/10" : "border-line"}`}>
-              {c}
-            </button>
-          ))}
-        </fieldset>
+        </>
+      ) : (
+        <FittingRoom items={roomItems} garmentUrl={design.garmentUrl} deleteOn={deleteOn} onOpen={onOpen} />
       )}
 
-      <fieldset className="flex flex-wrap gap-2">
-        <legend className="mb-1 text-sm font-medium">Size</legend>
-        {design.sizes.map((s) => (
-          <button key={s} type="button" onClick={() => { setSize(s); setCustom(false); }} className={`btn border text-sm ${!custom && size === s ? "border-accent bg-accent/10" : "border-line"}`}>
-            {s}
-          </button>
-        ))}
-        {design.allowsCustom && (
-          <button type="button" onClick={() => setCustom(true)} className={`btn border text-sm ${custom ? "border-accent bg-accent/10" : "border-line"}`}>
-            Custom
+      <div className="flex items-center justify-between gap-2">
+        <button
+          className="pw-btn pw-btn--secondary pw-btn--icon"
+          aria-label="Previous design"
+          disabled={!onPrev}
+          onClick={onPrev}
+        >
+          <ChevronLeftIcon />
+        </button>
+        <h2 className="title text-center">{design.title}</h2>
+        <button className="pw-btn pw-btn--secondary pw-btn--icon" aria-label="Next design" disabled={!onNext} onClick={onNext}>
+          <ChevronRightIcon />
+        </button>
+      </div>
+      <p className="body-sm text-center text-muted">
+        {formatNaira(design.priceNgn)} · {formatNaira(design.depositNgn)} deposit to reserve
+      </p>
+      {design.description && <p className="body">{design.description}</p>}
+
+      <div className="flex flex-col gap-2.5" role="group" aria-label="Would you buy this?">
+        <span className="h4">Would you wear this?</span>
+        <ReactionButton choice="buy" current={choice} onPick={react} />
+        <div className="grid grid-cols-2 gap-2.5">
+          <ReactionButton choice="maybe" current={choice} onPick={react} />
+          <ReactionButton choice="no" current={choice} onPick={react} />
+        </div>
+        <p className="body-sm text-muted">
+          Your answer helps {brand} decide what to make. It’s anonymous until you reserve.
+        </p>
+        {choice === "buy" && !sheetOpen && (
+          <button className="pw-btn pw-btn--tertiary self-center" onClick={() => setSheetOpen(true)}>
+            Reserve with a deposit
           </button>
         )}
-      </fieldset>
-
-      {custom && (
-        <div className="grid grid-cols-2 gap-2">
-          {(["bust", "waist", "hip", "length"] as const).map((k) => (
-            <label key={k} className="flex flex-col gap-1 text-sm capitalize">
-              {k} (in)
-              <input inputMode="decimal" className="field" value={m[k]} onChange={(e) => setM({ ...m, [k]: e.target.value })} />
-            </label>
-          ))}
-        </div>
-      )}
-
-      <div className="grid grid-cols-3 gap-2" role="group" aria-label="Would you buy this?">
-        {([["buy", "I'd buy this"], ["maybe", "Maybe"], ["no", "Not for me"]] as const).map(([c, label]) => (
-          <button key={c} onClick={() => react(c)} className={`btn border text-sm ${choice === c ? "border-accent bg-accent text-accent-contrast" : "border-line"}`} aria-pressed={choice === c}>
-            {label}
-          </button>
-        ))}
       </div>
 
-      {showDeposit && (
-        <form onSubmit={deposit} className="flex flex-col gap-3 border-t border-line pt-4">
-          <p className="text-sm">
-            Reserve it with a refundable deposit of <strong>{formatNaira(design.depositNgn)}</strong>. If {""}
-            the design isn&apos;t made, you get it back in full. The preview shows the style, not the exact fit or fabric.
+      <BottomSheet open={sheetOpen} onClose={() => setSheetOpen(false)} label={`Reserve ${design.title}`}>
+        <form onSubmit={deposit} className="flex flex-col gap-5">
+          <div className="flex items-center justify-between">
+            <span className="h4">Your reservation</span>
+            <span className="pw-badge pw-badge--info">Test mode</span>
+          </div>
+
+          <div className="flex items-center gap-3">
+            {design.garmentUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={design.garmentUrl} alt="" className="aspect-[4/5] w-14 rounded-sm object-cover" />
+            ) : (
+              <div className="pw-weave aspect-[4/5] w-14 rounded-sm" />
+            )}
+            <div className="flex flex-col gap-0.5">
+              <span className="title">{design.title}</span>
+              <span className="body-sm text-muted">
+                {[colour, custom ? "Custom measurements" : size].filter(Boolean).join(" · ")} · by {brand}
+              </span>
+            </div>
+          </div>
+
+          {design.colourways.length > 0 && (
+            <fieldset className="flex flex-col gap-2">
+              <legend className="pw-label mb-2">
+                Colour · <span className="text-muted">{colour}</span>
+              </legend>
+              <div className="pw-chips">
+                {design.colourways.map((c) => (
+                  <button key={c} type="button" className="pw-chip" aria-pressed={colour === c} onClick={() => setColour(c)}>
+                    {c}
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+          )}
+
+          <fieldset className="flex flex-col gap-2">
+            <legend className="pw-label mb-2">Size</legend>
+            <div className="pw-chips">
+              {design.sizes.map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  className="pw-chip"
+                  aria-pressed={!custom && size === s}
+                  onClick={() => {
+                    setSize(s);
+                    setCustom(false);
+                  }}
+                >
+                  {s}
+                </button>
+              ))}
+              {design.allowsCustom && (
+                <button type="button" className="pw-chip" aria-pressed={custom} onClick={() => setCustom(true)}>
+                  My measurements
+                </button>
+              )}
+            </div>
+          </fieldset>
+
+          {custom && (
+            <div className="pw-card">
+              <div className="pw-card__body gap-3.5! p-5!">
+                <div className="flex items-center justify-between">
+                  <span className="h4">My measurements</span>
+                  <span className="pw-badge pw-badge--neutral">Inches</span>
+                </div>
+                <div
+                  aria-hidden="true"
+                  className="h-2.5 border-b border-line-strong"
+                  style={{
+                    background:
+                      "repeating-linear-gradient(90deg,var(--line-strong) 0 1px,transparent 1px 12px) bottom/100% 6px no-repeat,repeating-linear-gradient(90deg,var(--line-strong) 0 1px,transparent 1px 60px) bottom/100% 10px no-repeat",
+                  }}
+                />
+                <div className="grid grid-cols-2 gap-3">
+                  {(
+                    [
+                      ["bust", "Bust / chest"],
+                      ["waist", "Waist"],
+                      ["hip", "Hip"],
+                      ["length", "Full length"],
+                    ] as const
+                  ).map(([k, label]) => (
+                    <label key={k} className="pw-field">
+                      <span className="pw-label">{label}</span>
+                      <div className="pw-affix pw-affix--suf">
+                        <input
+                          inputMode="decimal"
+                          className="pw-input"
+                          value={m[k]}
+                          onChange={(e) => setM({ ...m, [k]: e.target.value })}
+                        />
+                        <span>in</span>
+                      </div>
+                    </label>
+                  ))}
+                </div>
+                <p className="pw-help">Leave any you’re unsure of. {brand} confirms on WhatsApp before cutting.</p>
+              </div>
+            </div>
+          )}
+
+          <span aria-hidden="true" className="pw-stitch pw-stitch--line" />
+          <div className="flex flex-col gap-2">
+            <div className="body flex justify-between">
+              <span className="text-muted">Full price</span>
+              <span>{formatNaira(design.priceNgn)}</span>
+            </div>
+            <div className="h4 flex justify-between">
+              <span>Deposit today ({depositPct}%)</span>
+              <span>{formatNaira(design.depositNgn)}</span>
+            </div>
+            <div className="body-sm flex justify-between">
+              <span className="text-muted">Balance when it’s made</span>
+              <span>{formatNaira(design.priceNgn - design.depositNgn)}</span>
+            </div>
+          </div>
+
+          <label className="pw-field">
+            <span className="pw-label">Your name</span>
+            <input name="name" className="pw-input" required autoComplete="name" />
+          </label>
+          <label className="pw-field">
+            <span className="pw-label">Phone</span>
+            <input name="phone" className="pw-input" inputMode="tel" autoComplete="tel" placeholder="0803 123 4567" />
+            <p className="pw-help">For WhatsApp updates about your order.</p>
+          </label>
+          <label className="pw-field">
+            <span className="pw-label">Email (optional)</span>
+            <input name="email" type="email" className="pw-input" autoComplete="email" />
+          </label>
+
+          <Alert tone="info" title="Fully refundable">
+            <p>
+              If this design isn’t produced, your {formatNaira(design.depositNgn)} goes back to the card or account you
+              paid with. The preview shows the style, not the exact fit or fabric.
+            </p>
+          </Alert>
+          {error && (
+            <Alert tone="error" title="Payment didn’t start">
+              <p>Nothing was charged. {error}</p>
+            </Alert>
+          )}
+          <button className="pw-btn pw-btn--primary pw-btn--block" disabled={paying} aria-busy={paying}>
+            {paying && <Loader />}
+            Pay {formatNaira(design.depositNgn)} deposit
+          </button>
+          <p className="caption flex items-center justify-center gap-1.5 text-muted">
+            <LockIcon className="size-4" /> Secured by Paystack. PreWear never sees your card details.
           </p>
-          <input name="name" className="field" placeholder="Your name" required autoComplete="name" />
-          <input name="phone" className="field" placeholder="Phone (for WhatsApp updates)" inputMode="tel" autoComplete="tel" />
-          <input name="email" type="email" className="field" placeholder="Email (optional)" autoComplete="email" />
-          <button className="btn-primary">Pay {formatNaira(design.depositNgn)} deposit</button>
-          {error && <p className="text-sm text-danger" role="alert">{error}</p>}
+          <button type="button" className="pw-btn pw-btn--tertiary self-center" onClick={() => setSheetOpen(false)}>
+            Not now
+          </button>
         </form>
-      )}
+      </BottomSheet>
     </article>
   );
 }
