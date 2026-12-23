@@ -56,6 +56,15 @@ export const THRESHOLDS = {
    * test, especially against the person photo (a try-on keeps the person's pose and background).
    */
   resultSameDistance: 10,
+  /**
+   * dHash alone can't tell "the shopper photo unchanged" from "the same person, same pose and
+   * wall, in new clothes": the first real try-ons (2026-12-23) were 6–8 from the person photo
+   * and wrongly hidden. So a result is only "the same picture" when it is also nearly identical
+   * in colour: mean absolute RGB difference (0–255) on 32×32 thumbnails below this. Measured:
+   * real try-ons 12.5–17.5 from the person photo; resized, re-compressed and watermarked copies
+   * of the person or a garment 2.9–3.5.
+   */
+  resultMinColourDifference: 7,
   /** Results: short side at least this, long side at most this, in px. */
   resultMinSide: 256,
   resultMaxSide: 8000,
@@ -240,6 +249,9 @@ export type ResultReport = {
   stdev: number | null;
   distanceToGarment: number | null;
   distanceToPerson: number | null;
+  /** Mean RGB difference (0–255) to each reference; see THRESHOLDS.resultMinColourDifference. */
+  colourDiffToGarment: number | null;
+  colourDiffToPerson: number | null;
   /** Clothsy's machine-readable AI label (IPTC DigitalSourceType in the XMP). Recorded, never blocks. */
   aiLabel: { found: boolean; digitalSourceType: string | null };
 };
@@ -258,6 +270,8 @@ export async function verifyResult(raw: Buffer, refs: { garment?: Buffer; person
     stdev: null,
     distanceToGarment: null,
     distanceToPerson: null,
+    colourDiffToGarment: null,
+    colourDiffToPerson: null,
     aiLabel: readAiLabel(raw, undefined),
   };
 
@@ -281,14 +295,25 @@ export async function verifyResult(raw: Buffer, refs: { garment?: Buffer; person
     report.reasons.push("BLANK_RESULT");
   }
 
+  // "The same picture" = same structure (dHash) AND same colours. Either alone misfires: a real
+  // try-on keeps the person's pose and background, so its structure is close to the person photo.
   const hash = await dHash(raw);
+  const same = async (ref: Buffer) => {
+    const distance = hamming(hash, await dHash(ref));
+    const colour = round(await colourDifference(raw, ref));
+    return { distance, colour, same: distance <= THRESHOLDS.resultSameDistance && colour < THRESHOLDS.resultMinColourDifference };
+  };
   if (refs.garment) {
-    report.distanceToGarment = hamming(hash, await dHash(refs.garment));
-    if (report.distanceToGarment <= THRESHOLDS.resultSameDistance) report.reasons.push("RESULT_EQUALS_GARMENT");
+    const g = await same(refs.garment);
+    report.distanceToGarment = g.distance;
+    report.colourDiffToGarment = g.colour;
+    if (g.same) report.reasons.push("RESULT_EQUALS_GARMENT");
   }
   if (refs.person) {
-    report.distanceToPerson = hamming(hash, await dHash(refs.person));
-    if (report.distanceToPerson <= THRESHOLDS.resultSameDistance) report.reasons.push("RESULT_EQUALS_PERSON");
+    const p = await same(refs.person);
+    report.distanceToPerson = p.distance;
+    report.colourDiffToPerson = p.colour;
+    if (p.same) report.reasons.push("RESULT_EQUALS_PERSON");
   }
   report.ok = report.reasons.length === 0;
   return report;
@@ -355,6 +380,16 @@ export async function dHash(buf: Buffer): Promise<bigint> {
     }
   }
   return hash;
+}
+
+/** Mean absolute RGB difference (0–255) between two images, compared as 32×32 thumbnails. */
+export async function colourDifference(a: Buffer, b: Buffer) {
+  const thumb = (buf: Buffer) =>
+    sharp(buf).flatten({ background: "#ffffff" }).removeAlpha().resize(32, 32, { fit: "fill" }).raw().toBuffer();
+  const [x, y] = await Promise.all([thumb(a), thumb(b)]);
+  let sum = 0;
+  for (let i = 0; i < x.length; i++) sum += Math.abs(x[i] - y[i]);
+  return sum / x.length;
 }
 
 export function hamming(a: bigint, b: bigint) {

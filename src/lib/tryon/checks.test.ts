@@ -41,14 +41,14 @@ async function detailed(width: number, height: number, seed = 1, format: "jpeg" 
 }
 
 /** A fake "person": a figure (head, torso, legs) in front of a horizon-split background. */
-async function person(width = 600, height = 900) {
+async function person(width = 600, height = 900, outfit = { top: "#d0d0d0", legs: "#202a44" }) {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">
     <rect width="${width}" height="${height * 0.6}" fill="#8fb3d9"/>
     <rect y="${height * 0.6}" width="${width}" height="${height * 0.4}" fill="#6b5b45"/>
     <circle cx="${width / 2}" cy="${height * 0.18}" r="${width * 0.09}" fill="#7a4a2a"/>
-    <rect x="${width * 0.36}" y="${height * 0.27}" width="${width * 0.28}" height="${height * 0.33}" fill="#d0d0d0"/>
-    <rect x="${width * 0.38}" y="${height * 0.6}" width="${width * 0.1}" height="${height * 0.32}" fill="#202a44"/>
-    <rect x="${width * 0.52}" y="${height * 0.6}" width="${width * 0.1}" height="${height * 0.32}" fill="#202a44"/>
+    <rect x="${width * 0.36}" y="${height * 0.27}" width="${width * 0.28}" height="${height * 0.33}" fill="${outfit.top}"/>
+    <rect x="${width * 0.38}" y="${height * 0.6}" width="${width * 0.1}" height="${height * 0.32}" fill="${outfit.legs}"/>
+    <rect x="${width * 0.52}" y="${height * 0.6}" width="${width * 0.1}" height="${height * 0.32}" fill="${outfit.legs}"/>
   </svg>`;
   return sharp(Buffer.from(svg)).jpeg({ quality: 90 }).toBuffer();
 }
@@ -266,6 +266,27 @@ describe("verifyResult", () => {
   it("flags the shopper photo sent back unchanged", async () => {
     const p = await person();
     assert.deepEqual((await verifyResult(p, { garment: await garment(), person: p })).reasons, ["RESULT_EQUALS_PERSON"]);
+  });
+
+  it("doesn't flag the same person, pose and background in new clothes (a real try-on)", async () => {
+    // A figure whose outfit fills about half the frame, as in a real full-body photo. The new
+    // outfit has the same brightness but a different colour: invisible to dHash (greyscale), as
+    // close as a copy, which is exactly how the first real try-ons were wrongly hidden.
+    const dressed = (outfit: string) =>
+      sharp(
+        Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800">
+          <rect width="600" height="800" fill="#c8c8c4"/>
+          <circle cx="300" cy="110" r="60" fill="#5a3a24"/>
+          <path d="M150,180 L450,180 L500,760 L100,760 Z" fill="${outfit}"/></svg>`),
+      )
+        .jpeg({ quality: 90 })
+        .toBuffer();
+    const before = await dressed("#d0d0d0"); // grey, luminance 208
+    const after = await dressed("#f0c8a0"); // peach, luminance 207
+    const r = await verifyResult(after, { garment: await garment(), person: before });
+    assert.ok(r.distanceToPerson! <= THRESHOLDS.resultSameDistance, `dHash distance ${r.distanceToPerson}`);
+    assert.ok(r.colourDiffToPerson! >= THRESHOLDS.resultMinColourDifference, `colour difference ${r.colourDiffToPerson}`);
+    assert.equal(r.ok, true, JSON.stringify(r));
   });
 
   it("flags a blank image", async () => {
