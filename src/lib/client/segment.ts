@@ -7,12 +7,24 @@ import { blurMask, hexToRgb, maskCoverage, MASK_BLUR_SHARE, MIN_MASK_COVERAGE, r
 /**
  * The clothing mask for the colour preview: MediaPipe Tasks Vision ImageSegmenter with the
  * selfie_multiclass_256x256 model, in the browser, on the try-on RESULT (never the shopper's own
- * photo). Same pinned CDN build as the pose check. The model is 16 MB, so nothing loads until the
- * shopper first taps a colour. Masks and previews are cached per result.
+ * photo). Same pinned CDN build as the pose check. Masks and previews are cached per result.
+ *
+ * About 30 MB to download (a 13.8 MB WASM runtime and the 16.4 MB model), so nothing loads on
+ * page load: preloadColourModel() starts it while the shopper waits for their first try-on
+ * (skipped on Save-Data or 2G, where it loads on the first colour tap instead). The files are
+ * kept with the Cache API, so a second design or a second visit doesn't download them again.
  */
 const CDN = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MEDIAPIPE_VERSION}`;
+const BUNDLE_URL = `${CDN}/vision_bundle.mjs`;
+const WASM_LOADER_URL = `${CDN}/wasm/vision_wasm_internal.js`;
+const WASM_BINARY_URL = `${CDN}/wasm/vision_wasm_internal.wasm`;
 const MODEL_URL =
   "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/1/selfie_multiclass_256x256.tflite";
+/** Cache API store for those files. Change it with any URL above; older stores are removed. */
+const FILE_CACHE = `pw-colour-preview-${MEDIAPIPE_VERSION}-1`;
+const FILE_CACHE_PREFIX = "pw-colour-preview-";
+/** No preload on these connections (navigator.connection.effectiveType). */
+const NO_PRELOAD_CONNECTIONS = ["slow-2g", "2g"];
 /** The model works at 256 × 256; a 512 px copy is plenty and keeps it quick on a phone. */
 const SEGMENT_MAX_SIDE = 512;
 /** In the model's labels: background, hair, body-skin, face-skin, clothes, others. */
@@ -21,12 +33,11 @@ const CLOTHES_INDEX_FALLBACK = 4;
 type MPMask = { width: number; height: number; getAsFloat32Array(): Float32Array; close(): void };
 type Segmenter = { segment(image: HTMLCanvasElement): { confidenceMasks?: MPMask[]; close?(): void }; getLabels(): string[] };
 type Vision = {
-  FilesetResolver: { forVisionTasks(basePath: string): Promise<unknown> };
   ImageSegmenter: {
     createFromOptions(
-      files: unknown,
+      files: { wasmLoaderPath: string; wasmBinaryPath: string },
       options: {
-        baseOptions: { modelAssetPath: string; delegate: "CPU" | "GPU" };
+        baseOptions: { modelAssetBuffer: Uint8Array; delegate: "CPU" | "GPU" };
         runningMode: "IMAGE";
         outputConfidenceMasks: boolean;
         outputCategoryMask: boolean;
@@ -35,20 +46,92 @@ type Vision = {
   };
 };
 
+/** A file from the Cache API, fetched and stored on a miss. Straight from the network if the Cache API isn't there. */
+async function cachedFile(url: string): Promise<Response> {
+  let cache: Cache | null = null;
+  try {
+    cache = await caches.open(FILE_CACHE);
+    const hit = await cache.match(url);
+    if (hit) return hit;
+  } catch {
+    cache = null; // no Cache API (e.g. some private modes): plain fetch
+  }
+  const res = await fetch(url, { mode: "cors" });
+  if (!res.ok) throw new Error(`${url}: ${res.status}`);
+  if (cache) await cache.put(url, res.clone()).catch(() => null); // full storage: still works, uncached
+  return res;
+}
+const blobUrl = async (url: string, type: string) => URL.createObjectURL(new Blob([await (await cachedFile(url)).arrayBuffer()], { type }));
+
+/** Removes stores left by an older version of these files. */
+function pruneOldCaches() {
+  caches
+    ?.keys()
+    .then((keys) => keys.filter((k) => k.startsWith(FILE_CACHE_PREFIX) && k !== FILE_CACHE).forEach((k) => caches.delete(k)))
+    .catch(() => null);
+}
+
+export type ColourModelStatus = "idle" | "loading" | "ready" | "failed";
+let status: ColourModelStatus = "idle";
+const listeners = new Set<() => void>();
+function setStatus(next: ColourModelStatus) {
+  status = next;
+  listeners.forEach((l) => l());
+}
+/** For useSyncExternalStore: whether the colour preview's model is loading, ready or failed. */
+export const colourModel = {
+  get: () => status,
+  getServer: (): ColourModelStatus => "idle",
+  subscribe(listener: () => void) {
+    listeners.add(listener);
+    return () => void listeners.delete(listener);
+  },
+};
+
 let loading: Promise<Segmenter> | null = null;
 function load(): Promise<Segmenter> {
-  loading ??= (async () => {
-    const vision = (await import(/* webpackIgnore: true */ `${CDN}/vision_bundle.mjs`)) as Vision;
-    const files = await vision.FilesetResolver.forVisionTasks(`${CDN}/wasm`);
-    return vision.ImageSegmenter.createFromOptions(files, {
-      baseOptions: { modelAssetPath: MODEL_URL, delegate: "CPU" },
-      runningMode: "IMAGE",
-      outputConfidenceMasks: true,
-      outputCategoryMask: false,
-    });
-  })();
-  loading.catch(() => (loading = null)); // a failed download can be retried later
+  if (!loading) {
+    setStatus("loading");
+    loading = (async () => {
+      pruneOldCaches();
+      const [bundle, wasmLoaderPath, wasmBinaryPath, model] = await Promise.all([
+        blobUrl(BUNDLE_URL, "text/javascript"),
+        blobUrl(WASM_LOADER_URL, "text/javascript"),
+        blobUrl(WASM_BINARY_URL, "application/wasm"),
+        cachedFile(MODEL_URL).then(async (r) => new Uint8Array(await r.arrayBuffer())),
+      ]);
+      try {
+        const vision = (await import(/* webpackIgnore: true */ bundle)) as Vision;
+        return await vision.ImageSegmenter.createFromOptions(
+          { wasmLoaderPath, wasmBinaryPath },
+          {
+            baseOptions: { modelAssetBuffer: model, delegate: "CPU" },
+            runningMode: "IMAGE",
+            outputConfidenceMasks: true,
+            outputCategoryMask: false,
+          },
+        );
+      } finally {
+        [bundle, wasmLoaderPath, wasmBinaryPath].forEach((u) => URL.revokeObjectURL(u)); // read by now
+      }
+    })();
+    loading.then(
+      () => setStatus("ready"),
+      () => setStatus("failed"), // the colour buttons then say it isn't available right now
+    );
+  }
   return loading;
+}
+
+/**
+ * Start loading the colour preview while the shopper waits for their try-ons. Not on Save-Data
+ * or a 2G connection: then it loads only if they tap a colour.
+ */
+export function preloadColourModel() {
+  if (typeof window === "undefined" || loading) return;
+  const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+  if (connection?.saveData || NO_PRELOAD_CONNECTIONS.includes(connection?.effectiveType ?? "")) return;
+  load().catch(() => null);
 }
 
 export type ClothingMask = { image: HTMLImageElement; width: number; height: number; mask: Float32Array; coverage: number };

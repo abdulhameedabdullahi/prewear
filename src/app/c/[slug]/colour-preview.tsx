@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { clothingMask, colourPreviewUrl } from "@/lib/client/segment";
+import { useState, useSyncExternalStore } from "react";
+import { clothingMask, colourModel, colourPreviewUrl } from "@/lib/client/segment";
 import { Loader } from "@/components/pw/brand";
 
 export type Swatch = { name: string; hex: string | null; photoUrl: string | null };
@@ -10,6 +10,8 @@ export type ColourView = { colour: string; url: string };
 /** Shown with the colour buttons of a design made in a multi-colour print. */
 export const PATTERNED_NOTE = "This fabric has a print, so the colour preview is only a rough guide. Check the real fabric photo.";
 export const PREVIEW_UNAVAILABLE = "Colour preview isn’t available for this photo.";
+/** The model or its files couldn't be loaded (offline, blocked, out of memory). */
+export const MODEL_UNAVAILABLE = "Colour preview isn’t available right now.";
 
 /**
  * The designer's colourways as buttons under a finished try-on. Tapping one recolours the
@@ -34,9 +36,14 @@ export function ColourPreview({
   onChange: (v: ColourView | null, colour: string) => void;
 }) {
   const [status, setStatus] = useState<"idle" | "loading" | "unavailable">("idle");
+  // Preloaded while the try-ons were made (segment.ts preloadColourModel), or loaded on a tap.
+  const model = useSyncExternalStore(colourModel.subscribe, colourModel.get, colourModel.getServer);
   const usable = swatches.filter((s) => s.hex);
   if (usable.length < 2 || usable[0].name !== swatches[0]?.name) return null;
+  if (model === "failed") return <p className="body-sm text-muted">{MODEL_UNAVAILABLE}</p>;
   if (status === "unavailable") return <p className="body-sm text-muted">{PREVIEW_UNAVAILABLE}</p>;
+  // Still downloading: the buttons wait instead of a tap hanging.
+  const preparing = model === "loading";
 
   const selected = value?.colour ?? usable[0].name;
   const photo = swatches.find((s) => s.name === selected)?.photoUrl;
@@ -51,6 +58,7 @@ export function ColourPreview({
     if (s.name === usable[0].name) return onChange(null, s.name);
     setStatus("loading");
     const mask = await clothingMask(resultUrl);
+    if (colourModel.get() === "failed") return onChange(null, usable[0].name); // shows MODEL_UNAVAILABLE
     if (!mask || !mask.mask.length) {
       setStatus("unavailable");
       return onChange(null, usable[0].name);
@@ -79,7 +87,7 @@ export function ColourPreview({
             type="button"
             className="pw-chip min-h-11! gap-2!"
             aria-pressed={selected === s.name}
-            disabled={status === "loading"}
+            disabled={preparing || status === "loading"}
             onClick={() => pick(s)}
           >
             <span aria-hidden="true" className="size-4 rounded-full border border-line-strong" style={{ background: s.hex! }} />
@@ -88,9 +96,9 @@ export function ColourPreview({
           </button>
         ))}
       </div>
-      {status === "loading" && (
+      {(preparing || status === "loading") && (
         <p role="status" className="body-sm flex items-center gap-2 text-muted">
-          <Loader /> Finding the clothes in your preview…
+          <Loader /> {preparing ? "Preparing colour preview…" : "Finding the clothes in your preview…"}
         </p>
       )}
       {patterned && <p className="body-sm">{PATTERNED_NOTE}</p>}

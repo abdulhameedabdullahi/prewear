@@ -29,6 +29,7 @@ import { Alert, Loader } from "@/components/pw/brand";
 import { BottomSheet, FittingRoom, TryOnReveal, type RoomItem } from "@/components/pw/try-on";
 import { ShareLook } from "./share-look";
 import { ColourPreview, type ColourView, type Swatch } from "./colour-preview";
+import { preloadColourModel } from "@/lib/client/segment";
 import {
   CalendarIcon,
   CameraIcon,
@@ -215,6 +216,10 @@ export function CustomerFlow(allProps: Props) {
       }));
       return;
     }
+    // While they wait for a new try-on, fetch the colour preview's model, if any design offers it.
+    // Not for a returning shopper whose try-ons are all made: they load it on a colour tap.
+    const waiting = (body.tryons as { status: TryOnState["status"] }[]).some((t) => t.status !== "done" && t.status !== "failed");
+    if (waiting && shown(filter).some((d) => d.swatches.filter((c) => c.hex).length >= 2)) preloadColourModel();
     setTryons((prev) => ({
       ...prev,
       ...Object.fromEntries(
