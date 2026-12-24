@@ -6,6 +6,7 @@ import { buildReport } from "@/lib/report-data";
 import { PRICE_RECHECK, cashGap } from "@/lib/report";
 import { formatNaira } from "@/lib/format";
 import { PrintButton } from "./print-button";
+import { PieceTable } from "@/components/pw/piece-table";
 
 export const metadata: Metadata = { title: "Production sheet" };
 
@@ -59,6 +60,8 @@ async function Sheet({ params }: { params: PageProps<"/dashboard/[id]/production
               <h2 className="h3">{d.title}</h2>
               <p className="body">{cashGap(d)}</p>
               <p className="body-sm text-muted">{PRICE_RECHECK}</p>
+              <PieceTable matrix={d.pieceMatrix} />
+              {d.sizeNote && <p className="body-sm font-semibold">{d.sizeNote}</p>}
               <table className="body-sm w-full text-left">
                 <thead className="text-muted">
                   <tr>

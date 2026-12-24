@@ -18,11 +18,16 @@ export function parseDesignForm(form: FormData) {
     audience: form.get("audience") || undefined,
     colourways: splitList(form.get("colourways")),
     sizes: splitList(form.get("sizes")),
+    sampleSize: String(form.get("sampleSize") ?? "").trim() || undefined,
     allowsCustom: form.get("allowsCustom") === "on" || form.get("allowsCustom") === "true",
     minOrderPieces: form.get("minOrderPieces") || undefined,
     breakEvenPieces: form.get("breakEvenPieces") || undefined,
     moneyNeededNgn: String(form.get("moneyNeededNgn") ?? "").replace(/\D/g, "") || undefined,
   });
   if (!fields.success) throw new HttpError(422, fields.error.issues[0]?.message ?? "Invalid design", "INVALID");
-  return fields.data;
+  const f = fields.data;
+  // The sample size must be one of the sizes on offer (written as the list writes it).
+  const sample = f.sampleSize && f.sizes.find((s) => s.toLowerCase() === f.sampleSize!.toLowerCase());
+  if (f.sampleSize && !sample) throw new HttpError(422, `Sample size ${f.sampleSize} isn’t one of your sizes`, "INVALID");
+  return { ...f, sampleSize: sample || null };
 }

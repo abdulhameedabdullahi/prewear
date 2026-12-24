@@ -1,7 +1,8 @@
 import "server-only";
 import { adminClient } from "@/lib/supabase/admin";
 import type { Campaign, Design } from "@/lib/campaigns";
-import { tryonEffect, type AfterChoice, type BeforeChoice, type DesignStats, type Report } from "@/lib/report";
+import { outsideSampleNote, pieceMatrix, sizeCurve } from "@/lib/sizes";
+import { sizeGroupEffects, tryonEffect, type AfterChoice, type BeforeChoice, type DesignStats, type Report } from "@/lib/report";
 import { MIN_TRYONS_FOR_STATS, targetOf, verdictFor } from "@/lib/verdict";
 
 const top = (values: (string | null)[]) => {
@@ -24,7 +25,7 @@ export async function buildReport(campaignId: string): Promise<Report> {
   const list = (designs ?? []) as Design[];
   const ids = list.map((d) => d.id);
 
-  const [{ data: tryons }, { data: reactions }, { data: preorders }, { data: views }, { data: shares }] = await Promise.all([
+  const [{ data: tryons }, { data: reactions }, { data: preorders }, { data: views }, { data: shares }, { data: sized }] = await Promise.all([
     db.from("tryons").select("design_id, photos!inner(shopper_id)").in("design_id", ids).eq("status", "done"),
     db.from("reactions").select("shopper_id, design_id, choice, before_choice").in("design_id", ids),
     // "paid" excludes refunded deposits, which move to "refunded".
@@ -35,6 +36,8 @@ export async function buildReport(campaignId: string): Promise<Report> {
       .eq("status", "paid"),
     db.from("design_views").select("design_id, shopper_id").in("design_id", ids),
     db.from("design_shares").select("design_id, kind").in("design_id", ids),
+    // The size each shopper said they usually wear (asked, never guessed from a photo).
+    db.from("shoppers").select("id, usual_size").eq("campaign_id", campaignId).not("usual_size", "is", null),
   ]);
 
   type T = { design_id: string; photos: { shopper_id: string } };
@@ -48,6 +51,7 @@ export async function buildReport(campaignId: string): Promise<Report> {
     size: string | null;
     measurements: unknown;
   };
+  const usualSize = new Map(((sized ?? []) as { id: string; usual_size: string }[]).map((x) => [x.id, x.usual_size]));
   // One row per shopper, design and kind: counts of shoppers, never who.
   const shareRows = (shares ?? []) as { design_id: string; kind: "shared" | "saved" }[];
   const timing = { status: campaign!.status, closesAt: campaign!.closes_at, startedAt: campaign!.published_at };
@@ -97,7 +101,32 @@ export async function buildReport(campaignId: string): Promise<Report> {
         })),
       ),
     };
-    return { ...s, score: scoreOf(s), verdict: verdictFor(s, timing) };
+    const curve = sizeCurve({
+      sizes: d.sizes,
+      sampleSize: d.sample_size,
+      buyerSizes: rs.filter((r) => r.choice === "buy").map((r) => usualSize.get(r.shopper_id) ?? null),
+      deposits: ps.filter((p) => !p.measurements).map((p) => ({ size: p.size, quantity: p.quantity })),
+    });
+    const sizes = {
+      sampleSize: d.sample_size,
+      sizeCurve: curve,
+      sizeNote: outsideSampleNote(curve),
+      pieceMatrix: pieceMatrix(
+        ps.map((p) => ({ size: p.size, colour: p.colour, quantity: p.quantity, custom: Boolean(p.measurements) })),
+        d.sizes,
+        d.colourways,
+      ),
+      sizeGroups: sizeGroupEffects(
+        rs.map((r) => ({
+          before: r.before_choice,
+          after: r.choice,
+          passedTryon: triedOn.has(r.shopper_id),
+          deposited: depositorIds.has(r.shopper_id),
+          size: usualSize.get(r.shopper_id) ?? null,
+        })),
+      ),
+    };
+    return { ...s, ...sizes, score: scoreOf(s), verdict: verdictFor(s, timing) };
   });
 
   stats.sort((a, b) => b.score - a.score);

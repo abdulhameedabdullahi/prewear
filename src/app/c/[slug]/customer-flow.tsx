@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { seededOrder } from "@/lib/shuffle";
+import { sizeChoices } from "@/lib/sizes";
 import {
   AUDIENCE_FILTERS,
   FILTER_LABEL,
@@ -72,7 +73,7 @@ type Props = {
   designerWhatsapp: string | null;
 };
 
-type Step = "intro" | "consent" | "before" | "photo" | "gallery";
+type Step = "intro" | "consent" | "before" | "size" | "photo" | "gallery";
 type TryOnState = {
   tryonId: string | null;
   status: "queued" | "pending" | "done" | "failed" | "suspect";
@@ -154,6 +155,8 @@ export function CustomerFlow(allProps: Props) {
   const [tryons, setTryons] = useState<Record<string, TryOnState>>({});
   const [credits, setCredits] = useState<{ low: boolean; stopped: boolean }>({ low: false, stopped: false });
   const [judge, setJudge] = useState<"off" | "on" | "refused">("off");
+  // The size the shopper says they usually wear (optional; never guessed from the photo).
+  const [usualSize, setUsualSize] = useState<string | null>(null);
 
   // Judge mode: a ?judge=<code> link. The code is taken out of the address bar straight away (so
   // it isn't shared by copying the link) and sent once this browser has a shopper session.
@@ -181,6 +184,7 @@ export function CustomerFlow(allProps: Props) {
     api(`/api/c/${props.slug}/me`).then(({ body }) => {
       if (body.credits) setCredits(body.credits);
       if (body.judge) setJudge("on");
+      if (body.usualSize) setUsualSize(body.usualSize);
       if (body.consented) sendJudgeCode();
       if (body.hasPhoto) startTryons();
       else if (body.consented) setStep(body.beforeDone ? "photo" : "before");
@@ -285,13 +289,26 @@ export function CustomerFlow(allProps: Props) {
           }}
         />
       )}
-      {step === "before" && <BeforeStep {...props} onDone={() => setStep("photo")} />}
+      {step === "before" && (
+        <BeforeStep {...props} onDone={() => setStep(sizeChoices(props.designs.map((d) => d.sizes)).length ? "size" : "photo")} />
+      )}
+      {step === "size" && (
+        <SizeStep
+          {...props}
+          current={usualSize}
+          onDone={(size) => {
+            if (size) setUsualSize(size);
+            setStep("photo");
+          }}
+        />
+      )}
       {step === "photo" && <PhotoStep {...props} onDone={() => startTryons()} />}
       {step === "gallery" && (
         <Gallery
           {...props}
           tryons={tryons}
           setTryons={setTryons}
+          usualSize={usualSize}
           onReplacePhoto={() => {
             setTryons({});
             setStep("photo");
@@ -326,6 +343,7 @@ function Intro({ designs, depositPct, onStart }: Props & { onStart: () => void }
         These designs aren&apos;t made yet. See each one on you, say what you&apos;d buy, and reserve yours with a
         refundable {depositPct}% deposit.
       </p>
+      <p className="title">See it on your own body, in your own size, before it&apos;s made.</p>
       <p className="body-sm flex items-center gap-2">
         <span className="pw-badge pw-badge--info">Test mode</span>
         {SIMULATED_DEPOSIT}.
@@ -520,6 +538,55 @@ function BeforeStep({ slug, designs, onDone }: Props & { onDone: () => void }) {
   );
 }
 
+/**
+ * "What size do you usually wear?" Optional and skippable, from the designer's own size list. We
+ * never guess size or body shape from the photo, and no measurement is taken from any image.
+ */
+function SizeStep({ slug, brand, designs, current, onDone }: Props & { current: string | null; onDone: (size: string | null) => void }) {
+  const choices = sizeChoices(designs.map((d) => d.sizes));
+  const [size, setSize] = useState<string | null>(current);
+  const [busy, setBusy] = useState(false);
+
+  async function save() {
+    setBusy(true);
+    // Best-effort: a lost answer must never block the try-on.
+    await api(`/api/c/${slug}/size`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ size }),
+    }).catch(() => null);
+    onDone(size);
+  }
+
+  return (
+    <section className="flex flex-col gap-4" aria-labelledby="size-title">
+      <div className="flex flex-col gap-1.5">
+        <span className="overline text-muted">Optional · your size</span>
+        <h2 id="size-title" className="h2">
+          What size do you usually wear?
+        </h2>
+        <p className="body text-muted">
+          It helps {brand} cut the right sizes. We never guess your size or shape from your photo.
+        </p>
+      </div>
+      <div className="pw-chips" role="group" aria-labelledby="size-title">
+        {choices.map((c) => (
+          <button key={c} type="button" className="pw-chip min-h-11!" aria-pressed={size === c} onClick={() => setSize(c)}>
+            {c}
+          </button>
+        ))}
+      </div>
+      <button className="pw-btn pw-btn--primary pw-btn--block" disabled={busy || !size} aria-busy={busy} onClick={save}>
+        {busy && <Loader />}
+        Continue
+      </button>
+      <button className="pw-btn pw-btn--tertiary self-center" disabled={busy} onClick={() => onDone(null)}>
+        Skip
+      </button>
+    </section>
+  );
+}
+
 /** Same as THRESHOLDS.minBrightP90 (lib/tryon/checks.ts, server-only): even the brightest tenth of the photo is dark. */
 const BROWSER_MIN_BRIGHT_P90 = 60;
 
@@ -671,10 +738,12 @@ function Gallery({
   depositPct,
   consent,
   onReplacePhoto,
+  usualSize,
 }: Props & {
   tryons: Record<string, TryOnState>;
   setTryons: React.Dispatch<React.SetStateAction<Record<string, TryOnState>>>;
   onReplacePhoto: () => void;
+  usualSize: string | null;
 }) {
   const [rawIndex, setIndex] = useState(0);
   // The "Show me" filter can shorten the list while a later design is open.
@@ -744,6 +813,7 @@ function Gallery({
           total={designs.length}
           roomItems={roomItems}
           deleteOn={consent.deleteOn}
+          usualSize={usualSize}
           onOpen={(id) => setIndex(designs.findIndex((d) => d.id === id))}
           onPrev={index > 0 ? () => setIndex(index - 1) : undefined}
           onNext={index < designs.length - 1 ? () => setIndex(index + 1) : undefined}
@@ -840,6 +910,7 @@ function DesignCard({
   total,
   roomItems,
   deleteOn,
+  usualSize,
   onOpen,
   onPrev,
   onNext,
@@ -853,6 +924,7 @@ function DesignCard({
   total: number;
   roomItems: RoomItem[];
   deleteOn: string;
+  usualSize: string | null;
   onOpen: (id: string) => void;
   onPrev?: () => void;
   onNext?: () => void;
@@ -867,7 +939,10 @@ function DesignCard({
     }).catch(() => null);
   }, [slug, design.id]);
   const [colour, setColour] = useState(design.colourways[0] ?? "");
-  const [size, setSize] = useState(design.sizes[0] ?? "");
+  // Starts on the size the shopper said they wear, when this design comes in it.
+  const [size, setSize] = useState(
+    design.sizes.find((s) => s.toLowerCase() === usualSize?.toLowerCase()) ?? design.sizes[0] ?? "",
+  );
   const [quantity, setQuantity] = useState(1);
   const depositToday = design.depositNgn * quantity;
   const [custom, setCustom] = useState(false);

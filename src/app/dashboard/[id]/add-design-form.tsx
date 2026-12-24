@@ -17,6 +17,7 @@ export type EditableDesign = {
   audience?: Audience;
   colourways: string[];
   sizes: string[];
+  sample_size?: string | null;
   allows_custom: boolean;
   min_order_pieces: number;
   break_even_pieces: number;
@@ -234,7 +235,15 @@ export function AddDesignForm({
         <label className="pw-field">
           <span className="pw-label">Sizes</span>
           <input name="sizes" className="pw-input" defaultValue={design ? design.sizes.join(", ") : "S, M, L, XL, XXL"} />
-          <p className="pw-help">Separate with commas, e.g. S–XXL or UK 8–20.</p>
+          <p className="pw-help">Separate with commas, e.g. S, M, L, XL or 8, 10, 12, 14, 16. Shoppers pick their usual size from this list.</p>
+        </label>
+        <label className="pw-field">
+          <span className="pw-label">Sample size (optional)</span>
+          <input name="sampleSize" className="pw-input" maxLength={20} placeholder="10" defaultValue={design?.sample_size ?? undefined} />
+          <p className="pw-help">
+            The size your physical sample was made in. One of your sizes above. We’ll tell you when reservations sit far from
+            it.
+          </p>
         </label>
         <label className="pw-check">
           <input name="allowsCustom" type="checkbox" defaultChecked={design?.allows_custom} />

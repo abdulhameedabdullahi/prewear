@@ -16,7 +16,17 @@
       ],
       "threshold": 10,
       "demand": 0.55,
-      "audience": "women"
+      "audience": "women",
+      "sizes": [
+        "8",
+        "10",
+        "12",
+        "14",
+        "16",
+        "18",
+        "20"
+      ],
+      "sampleSize": "10"
     },
     {
       "image": "garments/kaftan.jpg",
@@ -28,7 +38,17 @@
       ],
       "threshold": 10,
       "demand": 0.35,
-      "audience": "women"
+      "audience": "women",
+      "sizes": [
+        "8",
+        "10",
+        "12",
+        "14",
+        "16",
+        "18",
+        "20"
+      ],
+      "sampleSize": "10"
     },
     {
       "image": "garments/buba-iro.jpg",
@@ -43,7 +63,17 @@
       "audience": "women",
       "campaigns": [
         "demo-closed"
-      ]
+      ],
+      "sizes": [
+        "8",
+        "10",
+        "12",
+        "14",
+        "16",
+        "18",
+        "20"
+      ],
+      "sampleSize": "10"
     },
     {
       "image": "garments/agbada.jpg",
@@ -56,7 +86,15 @@
       "audience": "men",
       "campaigns": [
         "demo"
-      ]
+      ],
+      "sizes": [
+        "S",
+        "M",
+        "L",
+        "XL",
+        "XXL"
+      ],
+      "sampleSize": "M"
     },
     {
       "image": "garments/senator.jpg",
@@ -69,7 +107,15 @@
       "audience": "men",
       "campaigns": [
         "demo"
-      ]
+      ],
+      "sizes": [
+        "S",
+        "M",
+        "L",
+        "XL",
+        "XXL"
+      ],
+      "sampleSize": "M"
     },
     {
       "image": "garments/adire-set.jpg",
@@ -82,7 +128,15 @@
       "audience": "unisex",
       "campaigns": [
         "demo"
-      ]
+      ],
+      "sizes": [
+        "S",
+        "M",
+        "L",
+        "XL",
+        "XXL"
+      ],
+      "sampleSize": "M"
     }
   ],
   "models": [

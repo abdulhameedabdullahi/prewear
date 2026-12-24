@@ -97,7 +97,12 @@ async function removeCampaign(slug) {
 
 const DAY = 864e5;
 const daysFromNow = (d) => new Date(Date.now() + d * DAY).toISOString();
-const SIZES = ["M", "M", "M", "L", "S", "XL", "L", "M"];
+// The size each sample shopper says they usually wear (asked in the app, never guessed from a photo).
+// Skewed to larger sizes, so the size curve has something to say against a size 10 sample. Every
+// fourth shopper wears letter sizes; every sixth skipped the question.
+const USUAL_NUMBERS = ["16", "18", "12", "16", "20", "10", "14", "16", "18", "12", "16", "8"];
+const USUAL_LETTERS = ["M", "L", "XL", "L", "XXL", "S"];
+const usualSizeFor = (i) => (i % 6 === 5 ? null : i % 4 === 3 ? USUAL_LETTERS[i % USUAL_LETTERS.length] : USUAL_NUMBERS[i % USUAL_NUMBERS.length]);
 
 // Sample demand (fictional shoppers, no photos), written out exactly rather than drawn at random,
 // so each campaign shows the verdicts it is meant to. Each answer is [before answer from the sample
@@ -219,6 +224,7 @@ async function seedCampaign({ slug, title, status, publishedDaysAgo, closesInDay
             garment_image_path: p,
             colourways: g.colourways ?? [],
             sizes: g.sizes ?? ["S", "M", "L", "XL", "XXL"],
+            sample_size: g.sampleSize ?? null,
             allows_custom: g.allowsCustom ?? true,
             min_order_pieces: sc.minOrder ?? g.minOrder ?? g.threshold ?? 10,
             break_even_pieces: sc.breakEven ?? g.breakEven ?? g.threshold ?? 10,
@@ -242,7 +248,13 @@ async function seedCampaign({ slug, title, status, publishedDaysAgo, closesInDay
       must(
         await db
           .from("shoppers")
-          .insert({ campaign_id: campaign.id, session_token_hash: sha256(token()), name: `Sample shopper ${i + 1}`, phone: "+234 800 000 0000" })
+          .insert({
+            campaign_id: campaign.id,
+            session_token_hash: sha256(token()),
+            name: `Sample shopper ${i + 1}`,
+            phone: "+234 800 000 0000",
+            usual_size: usualSizeFor(i),
+          })
           .select()
           .single(),
       ),
@@ -320,7 +332,8 @@ async function seedCampaign({ slug, title, status, publishedDaysAgo, closesInDay
             quantity,
             amount_ngn: Math.round((d.price_ngn * campaign.deposit_pct) / 100) * quantity,
             colour: d.colourways.length ? d.colourways[k % 4 === 3 ? 1 % d.colourways.length : 0] : null,
-            size: SIZES[k % SIZES.length],
+            // Their own size when the design comes in it, else one from the design's list.
+            size: d.sizes.includes(s.usual_size) ? s.usual_size : d.sizes[k % d.sizes.length],
             paystack_reference: `demo_${token().slice(0, 12)}`,
             status: "paid",
             paid_at: paidAt,

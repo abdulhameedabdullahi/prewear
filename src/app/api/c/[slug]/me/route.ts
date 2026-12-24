@@ -17,7 +17,7 @@ export const GET = handle(async (_req: Request, ctx: RouteContext<"/api/c/[slug]
     () => ({ low: false, stopped: false }),
   );
   if (!shopperId)
-    return json({ consented: false, hasPhoto: false, beforeDone: false, reactions: [], preorders: [], credits, judge: false }, noStore);
+    return json({ consented: false, hasPhoto: false, beforeDone: false, reactions: [], preorders: [], credits, judge: false, usualSize: null }, noStore);
 
   const db = adminClient();
   const [{ count: photos }, { data: reactions }, { data: preorders }, { count: before }, { data: me }] = await Promise.all([
@@ -34,7 +34,7 @@ export const GET = handle(async (_req: Request, ctx: RouteContext<"/api/c/[slug]
       .select("id", { count: "exact", head: true })
       .eq("shopper_id", shopperId)
       .not("before_at", "is", null),
-    db.from("shoppers").select("judge_at").eq("id", shopperId).maybeSingle<{ judge_at: string | null }>(),
+    db.from("shoppers").select("judge_at, usual_size").eq("id", shopperId).maybeSingle<{ judge_at: string | null; usual_size: string | null }>(),
   ]);
   return json(
     {
@@ -45,6 +45,7 @@ export const GET = handle(async (_req: Request, ctx: RouteContext<"/api/c/[slug]
       preorders: preorders ?? [],
       credits,
       judge: Boolean(me?.judge_at),
+      usualSize: me?.usual_size ?? null,
     },
     noStore,
   );

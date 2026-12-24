@@ -29,6 +29,8 @@ export type Design = {
   garment_image_path: string | null;
   colourways: string[];
   sizes: string[];
+  /** The size the physical sample was made in (one of sizes), for the size curve. */
+  sample_size: string | null;
   allows_custom: boolean;
   /** Smallest run the tailor or manufacturer will make. */
   min_order_pieces: number;

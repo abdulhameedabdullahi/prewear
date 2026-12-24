@@ -48,6 +48,7 @@ export const POST = handle(async (req: Request, ctx: RouteContext<"/api/campaign
       garment_image_path: path,
       colourways: f.colourways,
       sizes: f.sizes,
+      sample_size: f.sampleSize,
       allows_custom: f.allowsCustom,
       min_order_pieces: f.minOrderPieces,
       break_even_pieces: f.breakEvenPieces,

@@ -2,6 +2,7 @@
 // the dashboard. The data comes from report-data.ts.
 import type { Verdict } from "./verdict.ts";
 import { formatNaira } from "./format.ts";
+import { SIZE_GROUPS, SIZE_GROUP_MIN_ANSWERS, sizeGroup, type PieceMatrix, type SizeGroupKey, type SizeRow } from "./sizes.ts";
 
 export type BeforeChoice = "yes" | "maybe" | "no";
 export type AfterChoice = "buy" | "maybe" | "no";
@@ -42,6 +43,16 @@ export type DesignStats = {
   customCount: number;
   score: number;
   effect: TryonEffect;
+  /** "Sample vs. you" for each size group (by the shopper's own stated size), raw counts only. */
+  sizeGroups: SizeGroupEffect[];
+  /** The size the physical sample was made in, if the designer gave it. */
+  sampleSize: string | null;
+  /** Would buy and pieces reserved, per size on the designer's list. */
+  sizeCurve: SizeRow[];
+  /** "6 of 9 pieces reserved are size 16 and above…", or null. */
+  sizeNote: string | null;
+  /** Pieces to cut, by size and colour (paid deposits). */
+  pieceMatrix: PieceMatrix;
   verdict: Verdict;
 };
 
@@ -140,6 +151,55 @@ export function tryonEffect(answers: EffectAnswer[]): TryonEffect {
   const depositsLine =
     n === 0 ? "" : `Deposits, the stronger signal: ${deposited} of these ${n} paid one.`;
   return { n, buyBefore, buyAfter, movedUp, movedDown, unchanged, left, noValidTryon, deposited, enough, summary, depositsLine };
+}
+
+export type SizeGroupEffect = {
+  key: SizeGroupKey;
+  label: string;
+  n: number;
+  movedUp: number;
+  movedDown: number;
+  unchanged: number;
+  left: number;
+  buyBefore: number;
+  buyAfter: number;
+  deposited: number;
+  /** n ≥ SIZE_GROUP_MIN_ANSWERS. Below it, nothing but "too few answers" is shown. */
+  enough: boolean;
+  summary: string;
+};
+
+/**
+ * "Sample vs. you" split by the shopper's own stated size (never guessed from a photo): raw
+ * counts only, and nothing but "too few answers" below SIZE_GROUP_MIN_ANSWERS, so a small group
+ * neither looks certain nor points at one person.
+ */
+export function sizeGroupEffects(answers: (EffectAnswer & { size: string | null })[]): SizeGroupEffect[] {
+  return SIZE_GROUPS.map(({ key, label }) => {
+    const e = tryonEffect(answers.filter((a) => sizeGroup(a.size) === key));
+    const enough = e.n >= SIZE_GROUP_MIN_ANSWERS;
+    const leftNote = e.left ? ` (${e.left} left before answering again)` : "";
+    const sizes = `sizes ${label.charAt(0).toLowerCase()}${label.slice(1)}`; // "sizes up to 12"
+    const summary = enough
+      ? `${e.n} shoppers in ${sizes}: ${e.movedUp} moved up to “I’d buy this”, ${e.movedDown} moved down, ` +
+        `${e.unchanged} didn’t change${leftNote}. Would buy: ${e.buyBefore} from the sample photo, ${e.buyAfter} after the try-on. ` +
+        `Deposits: ${e.deposited} of ${e.n} paid one.`
+      : `Too few answers in ${sizes} to show yet (${e.n} of the ${SIZE_GROUP_MIN_ANSWERS} needed).`;
+    return {
+      key,
+      label,
+      n: e.n,
+      movedUp: e.movedUp,
+      movedDown: e.movedDown,
+      unchanged: e.unchanged,
+      left: e.left,
+      buyBefore: e.buyBefore,
+      buyAfter: e.buyAfter,
+      deposited: e.deposited,
+      enough,
+      summary,
+    };
+  });
 }
 
 /**

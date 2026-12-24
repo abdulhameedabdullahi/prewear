@@ -34,6 +34,7 @@ export const PATCH = handle(async (req: Request, ctx: RouteContext<"/api/designs
     audience: f.audience,
     colourways: f.colourways,
     sizes: f.sizes,
+    sample_size: f.sampleSize,
     allows_custom: f.allowsCustom,
     min_order_pieces: f.minOrderPieces,
     break_even_pieces: f.breakEvenPieces,

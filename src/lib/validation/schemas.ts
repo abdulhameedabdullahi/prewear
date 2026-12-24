@@ -28,6 +28,8 @@ export const designFields = z.object({
   audience: z.enum(["women", "men", "unisex"], { error: "Choose who the design is for: women, men or unisex" }),
   colourways: list.default([]),
   sizes: list.default([]),
+  /** The size the physical sample was made in: one of sizes (checked in parseDesignForm). */
+  sampleSize: z.string().trim().max(20).optional(),
   allowsCustom: z.boolean().default(false),
   // The verdict's target is max(minimum order, break-even), in pieces.
   minOrderPieces: z.coerce.number().int().min(1, "Minimum order must be at least 1 piece").max(10_000).default(10),

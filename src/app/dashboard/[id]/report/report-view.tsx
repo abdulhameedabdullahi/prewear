@@ -9,6 +9,8 @@ import type { Depositor } from "@/app/api/designs/[id]/deposits/route";
 import { Alert, Loader } from "@/components/pw/brand";
 import { CheckIcon, DownloadIcon, MessageIcon, PrinterIcon } from "@/components/pw/icons";
 import { SIMULATED_DEPOSIT, SIMULATED_REFUND } from "@/lib/honesty";
+import { PieceTable } from "@/components/pw/piece-table";
+import { SIZE_GROUP_MIN_ANSWERS } from "@/lib/sizes";
 
 type Action = "make" | "change" | "drop";
 
@@ -313,14 +315,10 @@ function DesignCard({
             <SampleTag show={sample} />
           </span>
           <p className="caption text-muted">{EFFECT_LABEL}</p>
-          <p className="body-sm">{d.effect.summary}</p>
-          {d.effect.noValidTryon > 0 && (
-            <p className="caption text-muted">
-              Not counted: {d.effect.noValidTryon} who rated the sample photo but never saw a try-on that passed our checks.
-            </p>
-          )}
-          {d.effect.depositsLine && <p className="body-sm font-semibold">{d.effect.depositsLine}</p>}
+          <EffectBySize d={d} />
         </div>
+
+        <SizeCurve d={d} sample={sample} />
 
         <dl className="body-sm grid grid-cols-3 gap-2 sm:grid-cols-4">
           {funnel.map(([n, label]) => (
@@ -379,6 +377,7 @@ function DesignCard({
             </span>
             <p className="body">{cashGap(d)}</p>
             <p className="body-sm text-muted">{PRICE_RECHECK}</p>
+            <PieceTable matrix={d.pieceMatrix} />
           </div>
         )}
 
@@ -416,6 +415,94 @@ function DesignCard({
         )}
       </div>
     </li>
+  );
+}
+
+/**
+ * "Sample vs. you", for everyone or one size group (by the size shoppers said they wear). Size
+ * groups show raw counts only, and nothing below SIZE_GROUP_MIN_ANSWERS shoppers.
+ */
+function EffectBySize({ d }: { d: DesignStats }) {
+  const [group, setGroup] = useState<string>("all");
+  const g = d.sizeGroups.find((x) => x.key === group);
+  return (
+    <>
+      <div className="pw-seg self-start" role="group" aria-label="Size group">
+        <button type="button" aria-pressed={group === "all"} onClick={() => setGroup("all")}>
+          All sizes
+        </button>
+        {d.sizeGroups.map((x) => (
+          <button key={x.key} type="button" aria-pressed={group === x.key} onClick={() => setGroup(x.key)}>
+            {x.label}
+          </button>
+        ))}
+      </div>
+      {g ? (
+        <>
+          <p className="body-sm">{g.summary}</p>
+          <p className="caption text-muted">
+            Raw counts only, by the size shoppers said they usually wear. Under {SIZE_GROUP_MIN_ANSWERS} answers we don’t
+            show a breakdown.
+          </p>
+        </>
+      ) : (
+        <>
+          <p className="body-sm">{d.effect.summary}</p>
+          {d.effect.noValidTryon > 0 && (
+            <p className="caption text-muted">
+              Not counted: {d.effect.noValidTryon} who rated the sample photo but never saw a try-on that passed our checks.
+            </p>
+          )}
+          {d.effect.depositsLine && <p className="body-sm font-semibold">{d.effect.depositsLine}</p>}
+        </>
+      )}
+    </>
+  );
+}
+
+/** Would buy and pieces reserved per size, as bars with the numbers written out (not colour alone). */
+function SizeCurve({ d, sample }: { d: DesignStats; sample: boolean }) {
+  const rows = d.sizeCurve;
+  if (!rows.length) return null;
+  const max = Math.max(1, ...rows.map((r) => Math.max(r.pieces, r.wouldBuy)));
+  const any = rows.some((r) => r.pieces || r.wouldBuy);
+  const width = (n: number) => `${(n / max) * 100}%`;
+  return (
+    <div className="flex flex-col gap-2 rounded-md border border-line p-3">
+      <span className="flex flex-wrap items-center gap-2">
+        <span className="overline text-muted">Size curve</span>
+        <SampleTag show={sample} />
+      </span>
+      {!any ? (
+        <p className="body-sm text-muted">No sizes yet. Shoppers can say their usual size before the try-on, and each deposit records one.</p>
+      ) : (
+        <ul className="flex flex-col gap-2" aria-label={`Size curve for ${d.title}`}>
+          {rows.map((r) => (
+            <li key={r.size} className="grid grid-cols-[3rem_1fr] items-start gap-2">
+              <span className="body-sm font-semibold tabular-nums">{r.size}</span>
+              <div className="flex flex-col gap-1">
+                <span aria-hidden="true" className="block h-2.5 rounded-sm bg-accent" style={{ width: width(r.pieces), minWidth: r.pieces ? 4 : 0 }} />
+                <span aria-hidden="true" className="block h-1.5 rounded-sm bg-line-strong" style={{ width: width(r.wouldBuy), minWidth: r.wouldBuy ? 4 : 0 }} />
+                <span className="caption text-muted">
+                  {r.pieces} reserved · {r.wouldBuy} would buy
+                  {r.isSample && <strong className="text-ink"> · your sample size</strong>}
+                </span>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="caption text-muted">
+        Thick bar: pieces reserved. Thin bar: shoppers who’d buy, by the size they said they wear. Nobody’s size is guessed
+        from a photo.
+      </p>
+      {!d.sampleSize && <p className="caption text-muted">Add the sample size to this design to compare demand with it.</p>}
+      {d.sizeNote && (
+        <Alert tone="warning" title="Demand sits away from your sample size">
+          <p>{d.sizeNote}</p>
+        </Alert>
+      )}
+    </div>
   );
 }
 
