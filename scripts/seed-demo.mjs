@@ -105,9 +105,12 @@ const SIZES = ["M", "M", "M", "L", "S", "XL", "L", "M"];
 // the try-on and left before answering again (counted as "no change"). `extraPieces`
 // gives that many depositors a second piece. The dashboard labels every number "Sample data".
 //
+// Keyed by the garment's image in the manifest; a garment appears in a campaign only if it has a
+// scenario there (and is listed in its "campaigns", when the manifest gives one).
+//
 // /c/demo is live (published 10 days ago, closing in 20: the pace projection is pieces × 3).
-const LIVE = [
-  {
+const LIVE = {
+  "garments/wrap-dress.png": {
     // MAKE: 15 pieces from 13 people ≥ target 12. Cash gap: ₦135,000 of ₦429,000.
     minOrder: 12, breakEven: 10, moneyNeeded: 429_000, depositors: 13, extraPieces: 2,
     answers: [
@@ -116,7 +119,7 @@ const LIVE = [
       ["no", "no", 8], [null, "no", 2], ["maybe", null, 2],
     ],
   },
-  {
+  "garments/kaftan.png": {
     // CHANGE (provisional): 13 maybes against 4 buys, 3 pieces, target 10.
     minOrder: 10, breakEven: 8, moneyNeeded: null, depositors: 3, extraPieces: 0,
     answers: [
@@ -125,7 +128,7 @@ const LIVE = [
       ["no", "no", 10], ["yes", "no", 1], ["maybe", "no", 2], ["yes", null, 1],
     ],
   },
-  {
+  "garments/adire-set.png": {
     // TARGET AT RISK: 2 pieces of 8 after 10 days; at this pace about 6 by closing.
     minOrder: 8, breakEven: 6, moneyNeeded: 380_000, depositors: 2, extraPieces: 0,
     answers: [
@@ -134,25 +137,41 @@ const LIVE = [
       ["no", "no", 15], ["maybe", "no", 2], ["yes", "no", 1],
     ],
   },
-];
+  "garments/agbada.png": {
+    // MAKE (men's): 7 pieces from 6 people ≥ target 6, a small run.
+    minOrder: 6, breakEven: 5, moneyNeeded: 410_000, depositors: 6, extraPieces: 1,
+    answers: [
+      ["yes", "buy", 4], ["maybe", "buy", 3], ["no", "buy", 1],
+      ["maybe", "maybe", 3], ["no", "no", 5], ["yes", null, 1],
+    ],
+  },
+  "garments/senator.png": {
+    // TARGET AT RISK (men's): 2 pieces of 8 after 10 days.
+    minOrder: 8, breakEven: 6, moneyNeeded: null, depositors: 2, extraPieces: 0,
+    answers: [
+      ["yes", "buy", 3], ["maybe", "buy", 3], ["no", "buy", 1], [null, "buy", 1],
+      ["maybe", "maybe", 3], ["no", "no", 6], ["yes", "no", 1],
+    ],
+  },
+};
 // An earlier campaign by the same designer, already closed: the verdicts after close.
-const CLOSED = [
-  {
+const CLOSED = {
+  "garments/wrap-dress.png": {
     // MAKE: 11 pieces ≥ target 10.
     minOrder: 10, breakEven: 10, moneyNeeded: 330_000, depositors: 10, extraPieces: 1,
     answers: [["yes", "buy", 7], ["maybe", "buy", 5], ["maybe", "maybe", 4], ["no", "no", 6], ["no", null, 2]],
   },
-  {
+  "garments/kaftan.png": {
     // CHANGE: closed with 3 of 10; 8 maybes against 3 buys from 25 try-ons.
     minOrder: 10, breakEven: 7, moneyNeeded: null, depositors: 3, extraPieces: 0,
     answers: [["yes", "buy", 2], ["maybe", "buy", 1], ["maybe", "maybe", 6], ["yes", "maybe", 2], ["no", "no", 14]],
   },
-  {
+  "garments/buba-iro.png": {
     // DROP: closed with 1 of 8; 2 of 20 (10%) would buy.
     minOrder: 8, breakEven: 5, moneyNeeded: null, depositors: 1, extraPieces: 0,
     answers: [["yes", "buy", 1], ["no", "buy", 1], ["maybe", "maybe", 3], ["no", "no", 13], ["yes", "no", 2]],
   },
-];
+};
 
 async function seedCampaign({ slug, title, status, publishedDaysAgo, closesInDays, scenarios, withModels }) {
   await removeCampaign(slug);
@@ -176,10 +195,13 @@ async function seedCampaign({ slug, title, status, publishedDaysAgo, closesInDay
       .single(),
   );
 
-  // Designs
+  // Designs: the manifest's garments that have a scenario in this campaign.
+  const garments = manifest.garments.filter((g) => scenarios[g.image] && (!g.campaigns || g.campaigns.includes(slug)));
   const designs = [];
-  for (const [i, g] of manifest.garments.entries()) {
-    const sc = scenarios[i] ?? {};
+  const designScenarios = [];
+  for (const [i, g] of garments.entries()) {
+    const sc = scenarios[g.image];
+    designScenarios.push(sc);
     const img = await sharp(await readFile(path.join(baseDir, g.image))).rotate().jpeg({ quality: 85 }).toBuffer();
     const p = `${userId}/${campaign.id}/${i}.jpg`;
     must(await db.storage.from("garments").upload(p, img, { contentType: "image/jpeg", upsert: true }));
@@ -193,6 +215,7 @@ async function seedCampaign({ slug, title, status, publishedDaysAgo, closesInDay
             title: g.title,
             description: g.description ?? null,
             price_ngn: g.priceNgn,
+            audience: g.audience ?? "unisex",
             garment_image_path: p,
             colourways: g.colourways ?? [],
             sizes: g.sizes ?? ["S", "M", "L", "XL", "XXL"],
@@ -210,7 +233,7 @@ async function seedCampaign({ slug, title, status, publishedDaysAgo, closesInDay
   if (withModels) await seedModels(campaign, designs);
 
   // Sample shoppers: enough that the busiest design's audience doesn't cover everyone.
-  const count = Math.max(manifest.sampleShoppers ?? 40, ...scenarios.map((sc) => sc.answers.reduce((n, a) => n + a[2], 0) + 6));
+  const count = Math.max(manifest.sampleShoppers ?? 40, ...designScenarios.map((sc) => sc.answers.reduce((n, a) => n + a[2], 0) + 6));
   const start = Date.now() - publishedDaysAgo * DAY;
   const span = Math.max(1, Math.min(publishedDaysAgo, publishedDaysAgo + closesInDays)) * DAY;
   const shoppers = [];
@@ -252,8 +275,7 @@ async function seedCampaign({ slug, title, status, publishedDaysAgo, closesInDay
   );
 
   for (const [j, d] of designs.entries()) {
-    const sc = scenarios[j];
-    if (!sc) continue;
+    const sc = designScenarios[j];
     const rows = sc.answers.flatMap(([before, after, n]) => Array.from({ length: n }, () => ({ before, after })));
     const offset = j * 5; // rotate audiences so they overlap but differ
     let depositors = sc.depositors;

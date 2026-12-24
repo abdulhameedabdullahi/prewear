@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Alert, Loader } from "@/components/pw/brand";
 import { ImageIcon } from "@/components/pw/icons";
+import { AUDIENCES, AUDIENCE_LABEL, type Audience } from "@/lib/audience";
 
 const withCommas = (digits: string) => (digits ? Number(digits).toLocaleString("en-NG") : "");
 
@@ -13,6 +14,7 @@ export type EditableDesign = {
   title: string;
   description: string | null;
   price_ngn: number;
+  audience?: Audience;
   colourways: string[];
   sizes: string[];
   allows_custom: boolean;
@@ -128,6 +130,21 @@ export function AddDesignForm({
           />
           <p className="pw-help">Describe the garment plainly. It also helps the try-on.</p>
         </label>
+        <fieldset className="flex flex-col gap-2">
+          <legend className="pw-label mb-1">Who is it for?</legend>
+          <div className="flex flex-wrap gap-x-5 gap-y-2">
+            {AUDIENCES.map((a) => (
+              <label key={a} className="pw-check">
+                <input type="radio" name="audience" value={a} required defaultChecked={design?.audience === a} />
+                <span>{AUDIENCE_LABEL[a]}</span>
+              </label>
+            ))}
+          </div>
+          <p className="pw-help">
+            Shoppers can filter to their own, so nobody spends a try-on on a design not meant for them. It also helps the
+            try-on place the garment.
+          </p>
+        </fieldset>
         <label className="pw-field">
           <span className="pw-label">Description</span>
           <textarea

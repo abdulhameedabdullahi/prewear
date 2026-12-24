@@ -10,30 +10,93 @@
       "image": "garments/wrap-dress.jpg",
       "title": "Ankara wrap dress, puff sleeves",
       "priceNgn": 45000,
-      "colourways": ["Emerald", "Mustard"],
+      "colourways": [
+        "Emerald",
+        "Mustard"
+      ],
       "threshold": 10,
-      "demand": 0.55
+      "demand": 0.55,
+      "audience": "women"
     },
     {
       "image": "garments/kaftan.jpg",
       "title": "Adire kaftan, wide sleeves",
       "priceNgn": 38000,
-      "colourways": ["Indigo", "Rust"],
+      "colourways": [
+        "Indigo",
+        "Rust"
+      ],
       "threshold": 10,
-      "demand": 0.35
+      "demand": 0.35,
+      "audience": "women"
     },
     {
       "image": "garments/buba-iro.jpg",
       "title": "Aso-oke buba and iro set",
       "priceNgn": 65000,
-      "colourways": ["Gold", "Wine"],
+      "colourways": [
+        "Gold",
+        "Wine"
+      ],
       "threshold": 8,
-      "demand": 0.2
+      "demand": 0.2,
+      "audience": "women",
+      "campaigns": [
+        "demo-closed"
+      ]
+    },
+    {
+      "image": "garments/agbada.jpg",
+      "title": "Ivory agbada, gold embroidery",
+      "priceNgn": 120000,
+      "colourways": [
+        "Ivory",
+        "Champagne"
+      ],
+      "audience": "men",
+      "campaigns": [
+        "demo"
+      ]
+    },
+    {
+      "image": "garments/senator.jpg",
+      "title": "Senator suit, long tunic",
+      "priceNgn": 55000,
+      "colourways": [
+        "Forest green",
+        "Navy"
+      ],
+      "audience": "men",
+      "campaigns": [
+        "demo"
+      ]
+    },
+    {
+      "image": "garments/adire-set.jpg",
+      "title": "Adire shirt and trousers set",
+      "priceNgn": 42000,
+      "colourways": [
+        "Indigo",
+        "Rust"
+      ],
+      "audience": "unisex",
+      "campaigns": [
+        "demo"
+      ]
     }
   ],
   "models": [
-    { "name": "Model 1", "image": "models/model-1.jpg" },
-    { "name": "Model 2", "image": "models/model-2.jpg" },
-    { "name": "Model 3", "image": "models/model-3.jpg" }
+    {
+      "name": "Model 1",
+      "image": "models/model-1.jpg"
+    },
+    {
+      "name": "Model 2",
+      "image": "models/model-2.jpg"
+    },
+    {
+      "name": "Model 3",
+      "image": "models/model-3.jpg"
+    }
   ]
 }

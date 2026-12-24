@@ -2,6 +2,15 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { seededOrder } from "@/lib/shuffle";
+import {
+  AUDIENCE_FILTERS,
+  FILTER_LABEL,
+  filterDesigns,
+  isAudienceFilter,
+  needsAudienceFilter,
+  type Audience,
+  type AudienceFilter,
+} from "@/lib/audience";
 import { CAP_MESSAGES } from "@/lib/tryon/caps";
 import {
   CONCEPT_DESIGN_LABEL,
@@ -37,6 +46,8 @@ export type PublicDesign = {
   label: string;
   title: string;
   description: string | null;
+  /** Who it is for; the "Show me" filter uses it. */
+  audience: Audience;
   priceNgn: number;
   depositNgn: number;
   colourways: string[];
@@ -102,11 +113,43 @@ function readSeed() {
 }
 const noSubscribe = () => () => {};
 
+/**
+ * The shopper's "Show me" filter, remembered for this browser tab (sessionStorage), so a reload
+ * keeps it. "all" on the server and during hydration.
+ */
+const AUDIENCE_EVENT = "pw-audience";
+const audienceKey = (slug: string) => `pw-audience:${slug}`;
+function readAudience(slug: string): AudienceFilter {
+  try {
+    const v = sessionStorage.getItem(audienceKey(slug));
+    return isAudienceFilter(v) ? v : "all";
+  } catch {
+    return "all";
+  }
+}
+function writeAudience(slug: string, filter: AudienceFilter) {
+  try {
+    sessionStorage.setItem(audienceKey(slug), filter);
+  } catch {
+    // Private mode without storage: the filter still works for this page view.
+  }
+  window.dispatchEvent(new Event(AUDIENCE_EVENT));
+}
+function subscribeAudience(onChange: () => void) {
+  window.addEventListener(AUDIENCE_EVENT, onChange);
+  return () => window.removeEventListener(AUDIENCE_EVENT, onChange);
+}
+
 export function CustomerFlow(allProps: Props) {
   // From the "before" question on, each shopper sees the designs in their own random order, so
   // the position on screen doesn't sway the answers. The intro keeps the designer's order.
   const seed = useSyncExternalStore(noSubscribe, readSeed, () => "");
-  const props = { ...allProps, designs: seededOrder(allProps.designs, seed) };
+  // "Show me: Women's · Men's · All", only when the campaign has designs for more than one audience.
+  // Only the designs it leaves are answered, tried on and shown.
+  const showFilter = needsAudienceFilter(allProps.designs);
+  const audience = useSyncExternalStore(subscribeAudience, () => readAudience(allProps.slug), () => "all" as const);
+  const shown = (filter: AudienceFilter) => (showFilter ? filterDesigns(allProps.designs, filter) : allProps.designs);
+  const props = { ...allProps, designs: seededOrder(shown(audience), seed) };
   const [step, setStep] = useState<Step>("intro");
   const [tryons, setTryons] = useState<Record<string, TryOnState>>({});
   const [credits, setCredits] = useState<{ low: boolean; stopped: boolean }>({ low: false, stopped: false });
@@ -145,25 +188,38 @@ export function CustomerFlow(allProps: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.slug]);
 
-  async function startTryons() {
+  // The filter is read at call time (not from this render), so a resume after reload uses it too.
+  async function startTryons(filter: AudienceFilter = readAudience(props.slug)) {
     setStep("gallery");
-    // One id per click: the server derives each design's Idempotency-Key from it.
+    const designIds = shown(filter).map((d) => d.id);
+    // One id per click: the server derives each design's Idempotency-Key from it. Designs already
+    // tried on come straight back from the cache, so a filter change only starts the new ones.
     const { ok, body } = await api(`/api/c/${props.slug}/tryons`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ clickId: crypto.randomUUID() }),
+      body: JSON.stringify({ clickId: crypto.randomUUID(), designIds }),
     });
     if (!ok) {
-      setTryons(Object.fromEntries(props.designs.map((d) => [d.id, { tryonId: null, status: "failed", error: body.error }])));
+      setTryons((prev) => ({
+        ...prev,
+        ...Object.fromEntries(designIds.map((id) => [id, { tryonId: null, status: "failed" as const, error: body.error }])),
+      }));
       return;
     }
-    setTryons(
-      Object.fromEntries(
+    setTryons((prev) => ({
+      ...prev,
+      ...Object.fromEntries(
         (body.tryons as { designId: string; tryonId: string | null; status: TryOnState["status"]; error?: string; code?: string }[]).map(
           (t) => [t.designId, { tryonId: t.tryonId, status: t.status, error: t.error, errorCode: t.code }],
         ),
       ),
-    );
+    }));
+  }
+
+  function changeAudience(filter: AudienceFilter) {
+    writeAudience(props.slug, filter);
+    // In the fitting room, designs the new filter adds are tried on now.
+    if (step === "gallery") startTryons(filter);
   }
 
   if (props.status === "closed") {
@@ -195,7 +251,8 @@ export function CustomerFlow(allProps: Props) {
         </header>
       )}
 
-      {step === "intro" && <Intro {...allProps} onStart={() => setStep("consent")} />}
+      {showFilter && <AudiencePicker value={audience} onChange={changeAudience} />}
+      {step === "intro" && <Intro {...allProps} designs={shown(audience)} onStart={() => setStep("consent")} />}
       {judge === "on" && (
         <Alert tone="info" title="Judge mode">
           <p>Per-shopper try-on limits are lifted for this session.</p>
@@ -229,7 +286,7 @@ export function CustomerFlow(allProps: Props) {
         />
       )}
       {step === "before" && <BeforeStep {...props} onDone={() => setStep("photo")} />}
-      {step === "photo" && <PhotoStep {...props} onDone={startTryons} />}
+      {step === "photo" && <PhotoStep {...props} onDone={() => startTryons()} />}
       {step === "gallery" && (
         <Gallery
           {...props}
@@ -241,6 +298,23 @@ export function CustomerFlow(allProps: Props) {
           }}
         />
       )}
+    </div>
+  );
+}
+
+function AudiencePicker({ value, onChange }: { value: AudienceFilter; onChange: (f: AudienceFilter) => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <span className="body-sm font-semibold" id="audience-label">
+        Show me:
+      </span>
+      <div className="pw-seg" role="group" aria-labelledby="audience-label">
+        {AUDIENCE_FILTERS.map((f) => (
+          <button key={f} type="button" className="min-h-11!" aria-pressed={value === f} onClick={() => onChange(f)}>
+            {FILTER_LABEL[f]}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -602,7 +676,9 @@ function Gallery({
   setTryons: React.Dispatch<React.SetStateAction<Record<string, TryOnState>>>;
   onReplacePhoto: () => void;
 }) {
-  const [index, setIndex] = useState(0);
+  const [rawIndex, setIndex] = useState(0);
+  // The "Show me" filter can shorten the list while a later design is open.
+  const index = Math.min(rawIndex, Math.max(0, designs.length - 1));
   const design = designs[index];
 
   // Poll every 3 s while any try-on is pending. Each finishes independently. Try-ons that were

@@ -40,6 +40,7 @@ async function Campaign({ params }: { params: PageProps<"/c/[slug]">["params"] }
       label: `Design ${String.fromCharCode(65 + i)}`,
       title: d.title,
       description: d.description,
+      audience: d.audience,
       priceNgn: d.price_ngn,
       depositNgn: depositFor(d.price_ngn, campaign.deposit_pct),
       colourways: d.colourways,

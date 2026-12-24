@@ -73,6 +73,7 @@ export const POST = handle(async (_req: Request, ctx: RouteContext<"/api/designs
     title: design.title,
     description: design.description,
     price_ngn: design.price_ngn,
+    audience: design.audience,
     garment_image_path: garmentPath,
     colourways: design.colourways,
     sizes: design.sizes,

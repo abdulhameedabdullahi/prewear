@@ -2,18 +2,10 @@ import { designerFromRequest } from "@/lib/auth";
 import { handle, HttpError, json } from "@/lib/http";
 import { normaliseGarment, readUpload } from "@/lib/images";
 import { adminClient, BUCKETS } from "@/lib/supabase/admin";
-import { designFields } from "@/lib/validation/schemas";
+import { parseDesignForm } from "@/lib/design-form";
 import { checkFile, checkGarmentPhoto } from "@/lib/tryon/checks";
 import { ownDesign } from "@/lib/design-actions";
 import { storeFabric } from "@/lib/fabric";
-
-const splitList = (v: FormDataEntryValue | null) =>
-  typeof v === "string"
-    ? v
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean)
-    : [];
 
 /**
  * Edit a design while its campaign is still a draft (e.g. the v2 copy a CHANGE creates): its
@@ -34,23 +26,12 @@ export const PATCH = handle(async (req: Request, ctx: RouteContext<"/api/designs
     }
     return replaceGarment(supabase, user.id, design, form.get("garment"));
   }
-  const fields = designFields.safeParse({
-    title: form.get("title"),
-    description: form.get("description") || undefined,
-    priceNgn: form.get("priceNgn"),
-    colourways: splitList(form.get("colourways")),
-    sizes: splitList(form.get("sizes")),
-    allowsCustom: form.get("allowsCustom") === "on" || form.get("allowsCustom") === "true",
-    minOrderPieces: form.get("minOrderPieces") || undefined,
-    breakEvenPieces: form.get("breakEvenPieces") || undefined,
-    moneyNeededNgn: String(form.get("moneyNeededNgn") ?? "").replace(/\D/g, "") || undefined,
-  });
-  if (!fields.success) throw new HttpError(422, fields.error.issues[0]?.message ?? "Invalid design", "INVALID");
-  const f = fields.data;
+  const f = parseDesignForm(form);
   const update: Record<string, unknown> = {
     title: f.title,
     description: f.description ?? null,
     price_ngn: f.priceNgn,
+    audience: f.audience,
     colourways: f.colourways,
     sizes: f.sizes,
     allows_custom: f.allowsCustom,

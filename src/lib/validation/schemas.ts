@@ -25,6 +25,7 @@ export const designFields = z.object({
   title: z.string().trim().min(2).max(120),
   description: z.string().trim().max(600).optional(),
   priceNgn: z.coerce.number().int().min(500).max(10_000_000),
+  audience: z.enum(["women", "men", "unisex"], { error: "Choose who the design is for: women, men or unisex" }),
   colourways: list.default([]),
   sizes: list.default([]),
   allowsCustom: z.boolean().default(false),

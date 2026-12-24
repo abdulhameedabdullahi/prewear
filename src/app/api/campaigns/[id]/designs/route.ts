@@ -2,17 +2,9 @@ import { designerFromRequest } from "@/lib/auth";
 import { handle, HttpError, json } from "@/lib/http";
 import { normaliseGarment, readUpload } from "@/lib/images";
 import { BUCKETS } from "@/lib/supabase/admin";
-import { designFields } from "@/lib/validation/schemas";
+import { parseDesignForm } from "@/lib/design-form";
 import { checkFile, checkGarmentPhoto } from "@/lib/tryon/checks";
 import { storeFabric } from "@/lib/fabric";
-
-const splitList = (v: FormDataEntryValue | null) =>
-  typeof v === "string"
-    ? v
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean)
-    : [];
 
 /** Multipart: garment image + fields. Uploads with the designer's own session (storage RLS). */
 export const POST = handle(async (req: Request, ctx: RouteContext<"/api/campaigns/[id]/designs">) => {
@@ -20,18 +12,7 @@ export const POST = handle(async (req: Request, ctx: RouteContext<"/api/campaign
   const { supabase, user } = await designerFromRequest();
   const form = await req.formData();
 
-  const fields = designFields.safeParse({
-    title: form.get("title"),
-    description: form.get("description") || undefined,
-    priceNgn: form.get("priceNgn"),
-    colourways: splitList(form.get("colourways")),
-    sizes: splitList(form.get("sizes")),
-    allowsCustom: form.get("allowsCustom") === "on" || form.get("allowsCustom") === "true",
-    minOrderPieces: form.get("minOrderPieces") || undefined,
-    breakEvenPieces: form.get("breakEvenPieces") || undefined,
-    moneyNeededNgn: String(form.get("moneyNeededNgn") ?? "").replace(/\D/g, "") || undefined,
-  });
-  if (!fields.success) throw new HttpError(422, fields.error.issues[0]?.message ?? "Invalid design", "INVALID");
+  const f = parseDesignForm(form);
 
   const { data: campaign } = await supabase.from("campaigns").select("id").eq("id", campaignId).maybeSingle();
   if (!campaign) throw new HttpError(404, "Campaign not found", "NOT_FOUND");
@@ -55,7 +36,6 @@ export const POST = handle(async (req: Request, ctx: RouteContext<"/api/campaign
 
   const fabricPath = await storeFabric(supabase, user.id, campaignId, form.get("fabric"));
 
-  const f = fields.data;
   const { data, error } = await supabase
     .from("designs")
     .insert({
@@ -64,6 +44,7 @@ export const POST = handle(async (req: Request, ctx: RouteContext<"/api/campaign
       title: f.title,
       description: f.description ?? null,
       price_ngn: f.priceNgn,
+      audience: f.audience,
       garment_image_path: path,
       colourways: f.colourways,
       sizes: f.sizes,

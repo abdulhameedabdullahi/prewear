@@ -24,6 +24,8 @@ export type Design = {
   title: string;
   description: string | null;
   price_ngn: number;
+  /** Who it is for: shoppers can filter to their own audience. */
+  audience: "women" | "men" | "unisex";
   garment_image_path: string | null;
   colourways: string[];
   sizes: string[];

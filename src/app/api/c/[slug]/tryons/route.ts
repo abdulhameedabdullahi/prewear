@@ -8,11 +8,12 @@ import { clientIp, saltedHash } from "@/lib/crypto";
 import { z } from "zod";
 
 // One id per shopper click: each design's Idempotency-Key is built from it and reused on retries.
-const body = z.object({ clickId: z.uuid().optional() });
+// designIds: the designs left by the shopper's "Show me" filter; only those are tried on.
+const body = z.object({ clickId: z.uuid().optional(), designIds: z.array(z.uuid()).max(20).optional() });
 
 export const maxDuration = 60;
 
-/** Start try-ons for every design (cache and credit guard first). */
+/** Start try-ons for every design the shopper is shown (cache and credit guard first). */
 export const POST = handle(async (req: Request, ctx: RouteContext<"/api/c/[slug]/tryons">) => {
   const { slug } = await ctx.params;
   const campaign = await campaignBySlug(slug, { requireLive: true });
@@ -40,7 +41,9 @@ export const POST = handle(async (req: Request, ctx: RouteContext<"/api/c/[slug]
 
   const parsed = body.safeParse(await req.json().catch(() => ({})));
   const clickId = (parsed.success && parsed.data.clickId) || crypto.randomUUID();
-  const designs = await designsFor(campaign.id);
+  const wanted = parsed.success && parsed.data.designIds ? new Set(parsed.data.designIds) : null;
+  const designs = (await designsFor(campaign.id)).filter((d) => !wanted || wanted.has(d.id));
+  if (!designs.length) throw new HttpError(422, "Choose at least one design to try on", "NO_DESIGNS");
   const ip = clientIp(req);
   const who = { ipHash: ip === "unknown" ? null : saltedHash(`ip:${ip}`), judge: Boolean(photo.shoppers.judge_at) };
   return json({ tryons: await startTryons(campaign, designs, photo, clickId.replace(/-/g, ""), who) });

@@ -1,4 +1,5 @@
 import "server-only";
+import { tryonTitle, type Audience } from "@/lib/audience";
 import { after } from "next/server";
 import { adminClient, BUCKETS } from "@/lib/supabase/admin";
 import { logTryon, provider, providerNamed, type ImageFile, type TryOnProvider } from "@/lib/tryon/provider";
@@ -306,7 +307,7 @@ async function startClaimed(id: string) {
   const { data: row } = await db
     .from("tryons")
     .select(
-      "*, photos!inner(id, storage_path, deleted_at, clothsy_image_id, clothsy_image_at), designs!inner(id, title, garment_image_path, clothsy_image_id, clothsy_image_at)",
+      "*, photos!inner(id, storage_path, deleted_at, clothsy_image_id, clothsy_image_at), designs!inner(id, title, audience, colourways, garment_image_path, clothsy_image_id, clothsy_image_at)",
     )
     .eq("id", id)
     .eq("status", "queued")
@@ -314,7 +315,15 @@ async function startClaimed(id: string) {
   if (!row) return;
   type Joined = TryOnRow & {
     photos: { id: string; storage_path: string; deleted_at: string | null; clothsy_image_id: string | null; clothsy_image_at: string | null };
-    designs: { id: string; title: string; garment_image_path: string; clothsy_image_id: string | null; clothsy_image_at: string | null };
+    designs: {
+      id: string;
+      title: string;
+      audience: Audience;
+      colourways: string[];
+      garment_image_path: string;
+      clothsy_image_id: string | null;
+      clothsy_image_at: string | null;
+    };
   };
   const t = row as unknown as Joined;
   const fail = (message: string, code: string) =>
@@ -332,7 +341,9 @@ async function startClaimed(id: string) {
       imageId(p, "designs", t.designs, () => downloadImage(BUCKETS.garments, t.designs.garment_image_path), "garment"),
     ]);
     await markStages(id, { requested: Date.now() });
-    const created = await p.create({ personImageId, garmentImageId, title: t.designs.title, idempotencyKey: t.idempotency_key ?? t.id });
+    // "Men's senator suit, forest green": the audience and the sample's colour help placement.
+    const title = tryonTitle(t.designs.title, t.designs.audience, t.designs.colourways[0]);
+    const created = await p.create({ personImageId, garmentImageId, title, idempotencyKey: t.idempotency_key ?? t.id });
     await db
       .from("tryons")
       .update({ status: "pending", clothsy_id: created.id, claimed_at: null } as never)
