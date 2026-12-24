@@ -5,6 +5,7 @@ import { requireDesigner } from "@/lib/auth";
 import { formatDate, formatNairaShort } from "@/lib/format";
 import { EmptyState } from "@/components/pw/brand";
 import { CampaignBadge } from "@/components/pw/status";
+import { SIMULATED_DEPOSIT } from "@/lib/honesty";
 
 export const metadata: Metadata = { title: "Campaigns" };
 
@@ -61,7 +62,9 @@ async function CampaignList() {
                   </div>
                   <div>
                     <p className="h4">{formatNairaShort(committed)}</p>
-                    <p className="body-sm text-muted">committed</p>
+                    <p className="body-sm text-muted" title={SIMULATED_DEPOSIT}>
+                      committed (simulated)
+                    </p>
                   </div>
                 </div>
                 <p className="body-sm text-muted">Closes {formatDate(c.closes_at)}</p>

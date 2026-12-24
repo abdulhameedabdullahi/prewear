@@ -3,6 +3,14 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { seededOrder } from "@/lib/shuffle";
 import { CAP_MESSAGES } from "@/lib/tryon/caps";
+import {
+  CONCEPT_DESIGN_LABEL,
+  MEASUREMENTS_NOTE,
+  PREVIEW_NOTE,
+  REAL_USE_DEPOSIT,
+  SAMPLE_MODEL_LABEL,
+  SIMULATED_DEPOSIT,
+} from "@/lib/honesty";
 import { formatNaira } from "@/lib/format";
 import { PhotoError, preparePhoto } from "@/lib/client/resize";
 import { poseCheckPhoto, poseCheckResult, preloadPose } from "@/lib/client/pose";
@@ -241,6 +249,10 @@ function Intro({ designs, depositPct, onStart }: Props & { onStart: () => void }
         These designs aren&apos;t made yet. See each one on you, say what you&apos;d buy, and reserve yours with a
         refundable {depositPct}% deposit.
       </p>
+      <p className="body-sm flex items-center gap-2">
+        <span className="pw-badge pw-badge--info">Test mode</span>
+        {SIMULATED_DEPOSIT}.
+      </p>
       <ul className="grid grid-cols-2 gap-4">
         {designs.map((d, i) => {
           const sizes = d.sizes.length > 1 ? `${d.sizes[0]}–${d.sizes[d.sizes.length - 1]}` : d.sizes[0];
@@ -256,6 +268,7 @@ function Intro({ designs, depositPct, onStart }: Props & { onStart: () => void }
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={d.garmentUrl} alt={d.title} className="absolute inset-0 size-full object-cover" />
                 )}
+                <span className="pw-badge pw-badge--neutral absolute top-2 left-2">{CONCEPT_DESIGN_LABEL}</span>
               </div>
               <div className="pw-card__body flex-1">
                 <span className="collection-no text-gold-text">{no(i + 1, designs.length)}</span>
@@ -390,7 +403,9 @@ function BeforeStep({ slug, designs, onDone }: Props & { onDone: () => void }) {
               <div className="flex min-w-0 flex-1 flex-col gap-2">
                 <div className="flex flex-col">
                   <h3 className="title">{d.title}</h3>
-                  <span className="body-sm text-muted">{formatNaira(d.priceNgn)}</span>
+                  <span className="body-sm text-muted">
+                    {formatNaira(d.priceNgn)} · {CONCEPT_DESIGN_LABEL}
+                  </span>
                 </div>
                 <div className="pw-seg w-full" role="group" aria-label={`Would you buy ${d.title}?`}>
                   {(Object.keys(beforeLabel) as BeforeChoice[]).map((c) => (
@@ -557,8 +572,9 @@ function PhotoStep({ slug, samples, consent, onDone }: Props & { onDone: () => v
                 className="caption flex flex-col gap-1 rounded-lg text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-45"
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={s.url} alt={`Sample model ${s.name}`} className="aspect-[3/4] w-full rounded-lg object-cover" />
+                <img src={s.url} alt={`${SAMPLE_MODEL_LABEL}: ${s.name}`} className="aspect-[3/4] w-full rounded-lg object-cover" />
                 {s.name}
+                <span className="text-muted">{SAMPLE_MODEL_LABEL}</span>
               </button>
             ))}
           </div>
@@ -967,6 +983,7 @@ function DesignCard({
             <span className="h4">Your reservation</span>
             <span className="pw-badge pw-badge--info">Test mode</span>
           </div>
+          <p className="body-sm text-muted">{SIMULATED_DEPOSIT}. Paystack runs in test mode for this demo.</p>
 
           <div className="flex items-center gap-3">
             {design.garmentUrl ? (
@@ -1041,6 +1058,7 @@ function DesignCard({
                   <span className="h4">My measurements</span>
                   <span className="pw-badge pw-badge--neutral">Inches</span>
                 </div>
+                <p className="body-sm text-muted">{MEASUREMENTS_NOTE}</p>
                 <div
                   aria-hidden="true"
                   className="h-2.5 border-b border-line-strong"
@@ -1110,8 +1128,9 @@ function DesignCard({
           <Alert tone="info" title="Fully refundable">
             <p>
               If this design isn’t produced, your {formatNaira(depositToday)} goes back to the card or account you
-              paid with. The preview shows the style, not the exact fit or fabric.
+              paid with. {PREVIEW_NOTE}
             </p>
+            <p>{REAL_USE_DEPOSIT}</p>
           </Alert>
           {error && (
             <Alert tone="error" title="Payment didn’t start">

@@ -8,6 +8,7 @@ import { MIN_TRYONS_FOR_STATS, verdictHeadline, type VerdictKind } from "@/lib/v
 import type { Depositor } from "@/app/api/designs/[id]/deposits/route";
 import { Alert, Loader } from "@/components/pw/brand";
 import { CheckIcon, DownloadIcon, MessageIcon, PrinterIcon } from "@/components/pw/icons";
+import { SIMULATED_DEPOSIT, SIMULATED_REFUND } from "@/lib/honesty";
 
 type Action = "make" | "change" | "drop";
 
@@ -102,6 +103,10 @@ export function ReportView({ campaignId }: { campaignId: string }) {
         <Metric label="Link opens" value={String(report.linkOpens)} sample={sample} />
         <Metric label="Customers" value={String(report.shoppers)} sample={sample} />
       </section>
+      <p className="body-sm -mt-2 flex items-center gap-2 text-muted">
+        <span className="pw-badge pw-badge--info">Test mode</span>
+        {SIMULATED_DEPOSIT}: every deposit and refund here is a Paystack test-mode payment.
+      </p>
 
       <section className="flex flex-col gap-4">
         <h2 className="h3">Every design</h2>
@@ -498,7 +503,7 @@ function RefundPanel({ designId, refresh }: { designId: string; refresh: unknown
             </span>
             {p.status === "refunded" ? (
               <span className="pw-badge pw-badge--success">
-                <CheckIcon /> Refunded
+                <CheckIcon /> {SIMULATED_REFUND}
               </span>
             ) : p.refundError ? (
               <span className="pw-badge pw-badge--error" title={p.refundError}>
@@ -560,7 +565,8 @@ function ConfirmDialog({
       points = [
         d.depositors ? (
           <>
-            Refunds every deposit on it ({deps}), <strong>{formatNaira(d.committedNgn)}</strong> in total, through Paystack (test mode).
+            Refunds every deposit on it ({deps}), <strong>{formatNaira(d.committedNgn)}</strong> in total. {SIMULATED_REFUND}: no
+            real money moves.
             {report.sample && " These are sample deposits, so no money moves."}
           </>
         ) : (

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Wordmark } from "@/components/pw/logo";
+import { MEASUREMENTS_NOTE, PREVIEW_NOTE, REAL_USE_DEPOSIT, SIMULATED_DEPOSIT } from "@/lib/honesty";
 
 const steps = [
   {
@@ -14,6 +15,13 @@ const steps = [
     title: "Make what sells",
     body: "Refundable deposits in naira tell you which design to cut first, in which colours and sizes.",
   },
+];
+
+const FAQ: [string, string][] = [
+  ["Where does my deposit go?", REAL_USE_DEPOSIT],
+  ["Is money moving in this demo?", `No. ${SIMULATED_DEPOSIT}: payments and refunds run in Paystack test mode.`],
+  ["Does the try-on show how it will fit?", `${PREVIEW_NOTE} It shows the style on you, made by AI.`],
+  ["What happens to my measurements?", MEASUREMENTS_NOTE],
 ];
 
 export default function Home() {
@@ -76,9 +84,23 @@ export default function Home() {
         </section>
       </main>
 
+      <section aria-labelledby="faq-title" className="flex flex-col gap-4 border-t border-line py-10">
+        <h2 id="faq-title" className="h3">
+          Questions
+        </h2>
+        <dl className="flex flex-col gap-5">
+          {FAQ.map(([q, a]) => (
+            <div key={q} className="flex flex-col gap-1">
+              <dt className="title">{q}</dt>
+              <dd className="body text-muted">{a}</dd>
+            </div>
+          ))}
+        </dl>
+      </section>
+
       <footer className="caption border-t border-line py-6 text-muted">
-        Try-ons are AI-generated previews made with Clothsy AI. They show the style, not the exact fit or fabric.
-        Deposits run in Paystack test mode.
+        Try-ons are AI-generated previews made with Clothsy AI. {PREVIEW_NOTE} {SIMULATED_DEPOSIT}: deposits run in Paystack
+        test mode.
       </footer>
     </div>
   );

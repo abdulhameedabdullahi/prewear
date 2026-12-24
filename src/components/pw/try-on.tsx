@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { LockIcon } from "./icons";
+import { PREVIEW_NOTE } from "@/lib/honesty";
 
 const ROOM_LINES = [
   "Preparing your fitting room…",
@@ -144,6 +145,7 @@ export function TryOnReveal({
           )}
         </div>
       </div>
+      <p className="caption text-muted">{PREVIEW_NOTE}</p>
       {garmentUrl && (
         <div className="pw-seg self-start" role="group" aria-label="Compare">
           <button type="button" aria-pressed={view === "you"} onClick={() => setView("you")}>

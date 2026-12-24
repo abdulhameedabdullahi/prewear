@@ -8,6 +8,7 @@ import { isPaystackConfigured, verifyTransaction } from "@/lib/paystack";
 import { audit } from "@/lib/audit";
 import { CheckIcon, MessageIcon } from "@/components/pw/icons";
 import { DeletePhotoButton } from "./delete-photo-button";
+import { MEASUREMENTS_NOTE, PREVIEW_NOTE, REAL_USE_DEPOSIT, SIMULATED_DEPOSIT, SIMULATED_REFUND } from "@/lib/honesty";
 
 export const metadata: Metadata = { title: "Your pre-order" };
 
@@ -24,7 +25,7 @@ type Preorder = {
 const statusCopy: Record<Preorder["status"], { badge: string; tone: string; text: string }> = {
   pending: { badge: "Confirming", tone: "warning", text: "We’re confirming your payment with Paystack…" },
   paid: { badge: "Paid", tone: "success", text: "Deposit received. You’ll hear from the designer when production starts." },
-  refunded: { badge: "Refunded", tone: "info", text: "This design wasn’t produced. Your deposit has been refunded." },
+  refunded: { badge: SIMULATED_REFUND, tone: "info", text: `This design wasn’t produced. ${SIMULATED_REFUND}: no real money moved.` },
   failed: { badge: "Not paid", tone: "error", text: "Payment didn’t go through. Nothing was charged." },
 };
 
@@ -94,6 +95,10 @@ async function Receipt({ params, searchParams }: PageProps<"/c/[slug]/receipt">)
                 <span>Deposit paid</span>
                 <span>{formatNaira(p.amount_ngn)}</span>
               </div>
+              <p className="body-sm">
+                <span className="pw-badge pw-badge--info mr-2">Test mode</span>
+                {SIMULATED_DEPOSIT}.
+              </p>
               <div className="body-sm flex justify-between">
                 <span className="text-muted">Balance when it’s made</span>
                 <span>{formatNaira(p.designs.price_ngn - p.amount_ngn)}</span>
@@ -109,9 +114,11 @@ async function Receipt({ params, searchParams }: PageProps<"/c/[slug]/receipt">)
         <span className="overline text-muted">Deposit terms</span>
         <ul className="body-sm flex list-disc flex-col gap-1 pl-5 text-muted">
           <li>Your deposit is fully refundable if this design isn’t produced.</li>
-          <li>The try-on was an AI-generated preview of the style, not the exact fit or fabric.</li>
+          <li>The try-on was AI-generated. {PREVIEW_NOTE}</li>
+          <li>Measurements: {MEASUREMENTS_NOTE}</li>
           <li>You pay the balance to {campaign.brand_name} when your piece is ready.</li>
-          <li>Payments run in Paystack test mode for this demo. No real money moves.</li>
+          <li>{SIMULATED_DEPOSIT}: payments run in Paystack test mode for this demo.</li>
+          <li>{REAL_USE_DEPOSIT}</li>
         </ul>
       </section>
       {designer?.whatsapp_number && (
