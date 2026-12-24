@@ -64,3 +64,10 @@ export const preorderBody = z
     measurements: measurements.optional(),
   })
   .refine((b) => b.phone || b.email, "Add a phone number or email so we can refund or update you");
+
+/** "From this photo, would you buy it?" before any try-on. null = skipped. */
+export const beforeBody = z.object({
+  answers: z
+    .array(z.object({ designId: z.uuid(), choice: z.enum(["yes", "maybe", "no"]).nullable() }))
+    .max(5),
+});

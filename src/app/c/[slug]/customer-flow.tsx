@@ -48,7 +48,7 @@ type Props = {
   designerWhatsapp: string | null;
 };
 
-type Step = "intro" | "consent" | "photo" | "gallery";
+type Step = "intro" | "consent" | "before" | "photo" | "gallery";
 type TryOnState = {
   tryonId: string | null;
   status: "pending" | "done" | "failed" | "suspect";
@@ -74,7 +74,7 @@ export function CustomerFlow(props: Props) {
   useEffect(() => {
     api(`/api/c/${props.slug}/me`).then(({ body }) => {
       if (body.hasPhoto) startTryons();
-      else if (body.consented) setStep("photo");
+      else if (body.consented) setStep(body.beforeDone ? "photo" : "before");
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.slug]);
@@ -126,7 +126,8 @@ export function CustomerFlow(props: Props) {
       )}
 
       {step === "intro" && <Intro {...props} onStart={() => setStep("consent")} />}
-      {step === "consent" && <Consent {...props} onDone={() => setStep("photo")} />}
+      {step === "consent" && <Consent {...props} onDone={() => setStep("before")} />}
+      {step === "before" && <BeforeStep {...props} onDone={() => setStep("photo")} />}
       {step === "photo" && <PhotoStep {...props} onDone={startTryons} />}
       {step === "gallery" && (
         <Gallery
@@ -249,6 +250,90 @@ function Consent({ slug, consent, onDone }: Props & { onDone: () => void }) {
           </Alert>
         )}
       </div>
+    </section>
+  );
+}
+
+type BeforeChoice = "yes" | "maybe" | "no";
+const beforeLabel: Record<BeforeChoice, string> = { yes: "Yes", maybe: "Maybe", no: "No" };
+
+/**
+ * "Sample vs. you": one quick answer per design from the designer's own photo, before the try-on,
+ * so the report can show whether seeing themselves in it changed shoppers' minds. Answered once
+ * and never shown again; unanswered designs count as skipped.
+ */
+function BeforeStep({ slug, designs, onDone }: Props & { onDone: () => void }) {
+  const [answers, setAnswers] = useState<Record<string, BeforeChoice>>({});
+  const [busy, setBusy] = useState(false);
+
+  async function finish(skip: boolean) {
+    setBusy(true);
+    // Saving is best-effort: a lost answer must never block the try-on.
+    await api(`/api/c/${slug}/before`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ answers: designs.map((d) => ({ designId: d.id, choice: skip ? null : (answers[d.id] ?? null) })) }),
+    }).catch(() => null);
+    onDone();
+  }
+
+  const answered = Object.keys(answers).length;
+  return (
+    <section className="flex flex-col gap-4" aria-labelledby="before-title">
+      <div className="flex flex-col gap-1.5">
+        <span className="overline text-muted">Quick question · before you try them on</span>
+        <h2 id="before-title" className="h2">
+          From this photo, would you buy it?
+        </h2>
+        <p className="body text-muted">One tap each. There are no wrong answers.</p>
+      </div>
+      <ul className="flex flex-col gap-3">
+        {designs.map((d) => (
+          <li key={d.id} className="pw-card">
+            <div className="flex items-center gap-3 p-3">
+              {d.garmentUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={d.garmentUrl} alt={`${d.title}, the designer’s photo`} className="aspect-[4/5] w-20 shrink-0 rounded-sm object-cover" />
+              ) : (
+                <div className="pw-weave aspect-[4/5] w-20 shrink-0 rounded-sm" />
+              )}
+              <div className="flex min-w-0 flex-1 flex-col gap-2">
+                <div className="flex flex-col">
+                  <h3 className="title">{d.title}</h3>
+                  <span className="body-sm text-muted">{formatNaira(d.priceNgn)}</span>
+                </div>
+                <div className="pw-seg w-full" role="group" aria-label={`Would you buy ${d.title}?`}>
+                  {(Object.keys(beforeLabel) as BeforeChoice[]).map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      className="min-h-11! flex-1"
+                      aria-pressed={answers[d.id] === c}
+                      onClick={() => setAnswers((prev) => ({ ...prev, [d.id]: c }))}
+                    >
+                      {beforeLabel[c]}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <div className="sticky bottom-4 flex flex-col gap-2">
+        <button
+          className="pw-btn pw-btn--primary pw-btn--block shadow-[var(--shadow-float)]"
+          disabled={busy}
+          aria-busy={busy}
+          onClick={() => finish(false)}
+        >
+          {busy && <Loader />}
+          {answered === designs.length ? "Continue" : `Continue (${answered} of ${designs.length} answered)`}
+        </button>
+      </div>
+      <button className="pw-btn pw-btn--tertiary self-center" disabled={busy} onClick={() => finish(true)}>
+        Skip
+      </button>
     </section>
   );
 }
