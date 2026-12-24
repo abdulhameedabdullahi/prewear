@@ -4,6 +4,8 @@ import type { Campaign, Design } from "@/lib/campaigns";
 import { outsideSampleNote, pieceMatrix, sizeCurve } from "@/lib/sizes";
 import { sizeGroupEffects, tryonEffect, type AfterChoice, type BeforeChoice, type DesignStats, type Report } from "@/lib/report";
 import { MIN_TRYONS_FOR_STATS, colourAdvice, targetOf, verdictFor } from "@/lib/verdict";
+import { wantedColours } from "@/lib/palette";
+import { detailsFor } from "@/lib/colourways";
 
 const top = (values: (string | null)[]) => {
   const counts = new Map<string, number>();
@@ -27,7 +29,7 @@ export async function buildReport(campaignId: string): Promise<Report> {
 
   const [{ data: tryons }, { data: reactions }, { data: preorders }, { data: views }, { data: shares }, { data: sized }] = await Promise.all([
     db.from("tryons").select("design_id, photos!inner(shopper_id)").in("design_id", ids).eq("status", "done"),
-    db.from("reactions").select("shopper_id, design_id, choice, before_choice, colour").in("design_id", ids),
+    db.from("reactions").select("shopper_id, design_id, choice, before_choice, colour, colour_hex, colour_suggested").in("design_id", ids),
     // "paid" excludes refunded deposits, which move to "refunded".
     db
       .from("preorders")
@@ -41,7 +43,15 @@ export async function buildReport(campaignId: string): Promise<Report> {
   ]);
 
   type T = { design_id: string; photos: { shopper_id: string } };
-  type R = { shopper_id: string; design_id: string; choice: AfterChoice | null; before_choice: BeforeChoice | null; colour: string | null };
+  type R = {
+    shopper_id: string;
+    design_id: string;
+    choice: AfterChoice | null;
+    before_choice: BeforeChoice | null;
+    colour: string | null;
+    colour_hex: string | null;
+    colour_suggested: boolean;
+  };
   type P = {
     shopper_id: string;
     design_id: string;
@@ -63,6 +73,16 @@ export async function buildReport(campaignId: string): Promise<Report> {
     // Only try-ons that passed our checks (status done; suspect ones are hidden from shoppers).
     const triedOn = new Set(((tryons ?? []) as unknown as T[]).filter((t) => t.design_id === d.id).map((t) => t.photos.shopper_id));
     const depositorIds = new Set(ps.map((p) => p.shopper_id));
+    // "This is the colour I'd buy", from shoppers who said "I'd buy this" or "Maybe": offered
+    // colourways and suggested colours (grouped by the nearest named colour).
+    const interested = rs.filter((r) => r.choice === "buy" || r.choice === "maybe");
+    const wanted = wantedColours(
+      interested
+        .filter((r) => r.colour || r.colour_hex)
+        .map((r) => ({ name: r.colour, hex: r.colour_hex, suggested: r.colour_suggested })),
+      detailsFor(d.colourways, d.colour_details).map((c) => ({ name: c.name, hex: c.hex })),
+    );
+    const advice = colourAdvice(wanted, interested.length, d.colourways[0] ?? null);
     const s = {
       id: d.id,
       title: d.title,
@@ -90,11 +110,10 @@ export async function buildReport(campaignId: string): Promise<Report> {
       committedNgn: ps.reduce((sum, p) => sum + p.amount_ngn, 0),
       topSize: top(ps.map((p) => p.size)),
       topColour: top(ps.map((p) => p.colour)),
-      // The colourway each buyer chose in the colour preview, against the sample's (the first listed).
-      colourNote: colourAdvice(
-        rs.filter((r) => r.choice === "buy").map((r) => r.colour),
-        d.colourways[0] ?? null,
-      ),
+      wantedColours: wanted,
+      // Against the sampled colour (the first colourway, the one in the garment photo).
+      colourNote: advice.change,
+      produceNote: advice.produce,
       customCount: ps.filter((p) => p.measurements).length,
       score: 0,
       effect: tryonEffect(

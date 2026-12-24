@@ -5,7 +5,9 @@ import {
   DROP_MAX_DEPOSIT_SHARE,
   DROP_MIN_TRYONS,
   MIN_BUYERS_FOR_COLOUR,
+  MIN_SHOPPERS_FOR_NEW_COLOUR,
   MIN_TRYONS_FOR_CHANGE,
+  NEW_COLOUR_SHARE,
   colourAdvice,
   PACE_MIN_DAYS,
   projectedPieces,
@@ -175,36 +177,88 @@ describe("verdictHeadline", () => {
   });
 });
 
-describe("CHANGE: buyers prefer another colour than the sampled one", () => {
-  const buyers = (counts: Record<string, number>, unnamed = 0) => [
-    ...Object.entries(counts).flatMap(([c, n]) => Array.from({ length: n }, () => c)),
-    ...Array.from({ length: unnamed }, () => null),
-  ];
+describe("colour advice", () => {
+  const t = (name: string, offered: boolean, shoppers: number) => ({ name, offered, shoppers });
 
-  it("says which colour, with the numbers", () => {
-    assert.equal(
-      colourAdvice(buyers({ Emerald: 9, Mustard: 5 }), "Mustard"),
-      "9 of 14 who’d buy prefer Emerald, but you sampled it in Mustard. Consider making it in Emerald.",
-    );
+  describe("a colour not offered yet", () => {
+    it("says so with the numbers, in the spec's words", () => {
+      assert.deepEqual(colourAdvice([t("Wine", false, 7), t("Emerald", true, 4)], 15, "Emerald"), {
+        change: "7 of 15 interested shoppers want it in wine, which you don’t offer yet. Consider adding wine.",
+        produce: null,
+      });
+    });
+
+    it("fires at exactly the minimum count and exactly the minimum share", () => {
+      assert.equal(MIN_SHOPPERS_FOR_NEW_COLOUR, 5);
+      assert.equal(NEW_COLOUR_SHARE, 0.3);
+      // 5 shoppers, 5 of 16 interested = 31%
+      assert.ok(colourAdvice([t("Wine", false, 5)], 16, null).change);
+      // 6 of 20 = exactly 30%
+      assert.ok(colourAdvice([t("Wine", false, 6)], 20, null).change);
+    });
+
+    it("not below the minimum count, even at a high share", () => {
+      assert.equal(colourAdvice([t("Wine", false, 4)], 5, null).change, null); // 80%, but 4 shoppers
+    });
+
+    it("not below the minimum share, even with many shoppers", () => {
+      assert.equal(colourAdvice([t("Wine", false, 5)], 17, null).change, null); // 29.4%
+      assert.equal(colourAdvice([t("Wine", false, 29)], 100, null).change, null); // 29%
+    });
+
+    it("uses the most wanted colour not offered, whatever the order given", () => {
+      const a = colourAdvice([t("Teal", false, 5), t("Wine", false, 8), t("Emerald", true, 2)], 20, "Emerald");
+      assert.match(a.change!, /^8 of 20 interested shoppers want it in wine/);
+    });
+
+    it("lower-cases a two-word name", () => {
+      assert.match(colourAdvice([t("Forest green", false, 6)], 10, null).change!, /in forest green, which/);
+    });
   });
 
-  it("counts only buyers who chose a colour, in any letter case", () => {
-    assert.equal(
-      colourAdvice(buyers({ emerald: 4, Mustard: 2 }, 10), "Mustard"),
-      "4 of 6 who’d buy prefer emerald, but you sampled it in Mustard. Consider making it in emerald.",
-    );
+  describe("an offered colour", () => {
+    it("CHANGE when the favourite isn't the sampled colour", () => {
+      assert.deepEqual(colourAdvice([t("Navy", true, 6), t("Forest green", true, 2)], 12, "Forest green"), {
+        change: "6 of 8 interested shoppers who picked a colour prefer Navy, but you sampled it in Forest green. Consider making it in Navy.",
+        produce: null,
+      });
+    });
+
+    it("says which to make most of when the favourite is the sampled colour", () => {
+      assert.deepEqual(colourAdvice([t("Emerald", true, 7), t("Mustard", true, 3)], 15, "emerald"), {
+        change: null,
+        produce: "Make most of them in Emerald: 7 of 10 who picked a colour chose it.",
+      });
+    });
+
+    it("nothing with too few picks or no clear favourite", () => {
+      assert.deepEqual(colourAdvice([t("Navy", true, MIN_BUYERS_FOR_COLOUR - 1)], 10, "Black"), { change: null, produce: null });
+      assert.deepEqual(colourAdvice([t("Navy", true, 4), t("Black", true, 3), t("Wine", true, 3)], 10, "Black"), { change: null, produce: null });
+    });
+
+    it("exactly half of the picks is enough", () => {
+      assert.ok(colourAdvice([t("Navy", true, 3), t("Black", true, 3)], 10, "Gold").change);
+    });
+
+    it("a not-offered colour that qualifies comes first", () => {
+      const a = colourAdvice([t("Wine", false, 5), t("Navy", true, 6)], 15, "Black");
+      assert.match(a.change!, /want it in wine/);
+    });
+
+    it("a not-offered colour that doesn't qualify leaves the offered advice", () => {
+      const a = colourAdvice([t("Wine", false, 2), t("Emerald", true, 6)], 15, "Emerald");
+      assert.deepEqual(a, { change: null, produce: "Make most of them in Emerald: 6 of 6 who picked a colour chose it." });
+    });
   });
 
-  it("nothing when the favourite is the sampled colour", () => {
-    assert.equal(colourAdvice(buyers({ Mustard: 9, Emerald: 5 }), "mustard"), null);
+  it("MAKE, TARGET AT RISK and KEEP COLLECTING carry the 'make most of them' note", () => {
+    const produceNote = "Make most of them in Emerald: 7 of 10 who picked a colour chose it.";
+    for (const [pieces, kind] of [[20, "make"], [2, "at_risk"], [10, "keep"]] as const) {
+      const r = v({ pieces, tryons: 3, produceNote });
+      assert.equal(r.kind, kind);
+      assert.match(r.reason, /Make most of them in Emerald: 7 of 10/);
+    }
   });
-
-  it("nothing with too few colour answers or no clear favourite", () => {
-    assert.equal(colourAdvice(buyers({ Emerald: MIN_BUYERS_FOR_COLOUR - 1 }), "Mustard"), null);
-    assert.equal(colourAdvice(buyers({ Emerald: 4, Mustard: 3, Rust: 3 }), "Mustard"), null); // 4 of 10 < half
-    assert.equal(colourAdvice(buyers({ Emerald: 9 }), null), null);
-  });
-
   const note = "9 of 14 who’d buy prefer Emerald, but you sampled it in Mustard. Consider making it in Emerald.";
 
   it("turns a quiet open design into CHANGE (provisional), naming the colour", () => {

@@ -2,7 +2,7 @@ import { designerFromRequest } from "@/lib/auth";
 import { handle, HttpError, json } from "@/lib/http";
 import { normaliseGarment, readUpload } from "@/lib/images";
 import { BUCKETS } from "@/lib/supabase/admin";
-import { parseDesignForm } from "@/lib/design-form";
+import { allowSuggestions, parseDesignForm } from "@/lib/design-form";
 import { checkFile, checkGarmentPhoto } from "@/lib/tryon/checks";
 import { storeColourDetails, storeFabric } from "@/lib/fabric";
 
@@ -50,6 +50,8 @@ export const POST = handle(async (req: Request, ctx: RouteContext<"/api/campaign
       colourways: f.colourways,
       colour_details: colours.details,
       patterned: form.get("patterned") === "on",
+      // "Let customers suggest other colours": on unless the designer unticks it.
+      allow_suggestions: allowSuggestions(form),
       sizes: f.sizes,
       sample_size: f.sampleSize,
       allows_custom: f.allowsCustom,

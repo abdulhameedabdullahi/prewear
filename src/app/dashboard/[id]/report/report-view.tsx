@@ -319,6 +319,7 @@ function DesignCard({
         </div>
 
         <SizeCurve d={d} sample={sample} />
+        <WantedColours d={d} sample={sample} />
 
         <dl className="body-sm grid grid-cols-3 gap-2 sm:grid-cols-4">
           {funnel.map(([n, label]) => (
@@ -502,6 +503,51 @@ function SizeCurve({ d, sample }: { d: DesignStats; sample: boolean }) {
           <p>{d.sizeNote}</p>
         </Alert>
       )}
+    </div>
+  );
+}
+
+/**
+ * "Colours customers want": what interested shoppers marked as "This is the colour I'd buy",
+ * offered colours and suggested ones (grouped by the nearest named colour), counts only.
+ */
+function WantedColours({ d, sample }: { d: DesignStats; sample: boolean }) {
+  const rows = d.wantedColours;
+  const max = Math.max(1, ...rows.map((r) => r.shoppers));
+  return (
+    <div className="flex flex-col gap-2 rounded-md border border-line p-3">
+      <span className="flex flex-wrap items-center gap-2">
+        <span className="overline text-muted">Colours customers want</span>
+        <SampleTag show={sample} />
+      </span>
+      {!rows.length ? (
+        <p className="body-sm text-muted">
+          No colour choices yet. After their try-on, shoppers can preview any colour and mark the one they’d buy.
+        </p>
+      ) : (
+        <ul className="flex flex-col gap-2" aria-label={`Colours customers want for ${d.title}`}>
+          {rows.map((r) => (
+            <li key={r.name} className="flex flex-col gap-1">
+              <span className="body-sm flex flex-wrap items-center gap-2">
+                <span aria-hidden="true" className="size-3.5 shrink-0 rounded-full border border-line-strong" style={{ background: r.hex ?? "transparent" }} />
+                <strong>{r.name}</strong>
+                {!r.offered && <span className="pw-badge pw-badge--warning">not offered yet</span>}
+                <span className="text-muted">
+                  : {r.shoppers} shopper{r.shoppers === 1 ? "" : "s"}
+                </span>
+              </span>
+              <span
+                aria-hidden="true"
+                className={`block h-1.5 rounded-sm ${r.offered ? "bg-line-strong" : "bg-accent"}`}
+                style={{ width: `${(r.shoppers / max) * 100}%`, minWidth: 4 }}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="caption text-muted">
+        From shoppers who said “I’d buy this” or “Maybe”. Suggested colours are grouped by the nearest named colour.
+      </p>
     </div>
   );
 }

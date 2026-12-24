@@ -32,6 +32,8 @@ export type Design = {
   colour_details: unknown;
   /** A multi-colour print: the colour preview says it is only a rough guide. */
   patterned: boolean;
+  /** Shoppers may suggest colours the design isn't offered in. */
+  allow_suggestions: boolean;
   sizes: string[];
   /** The size the physical sample was made in (one of sizes), for the size curve. */
   sample_size: string | null;

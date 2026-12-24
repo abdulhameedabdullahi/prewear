@@ -14,6 +14,8 @@ import path from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { Clothsy } from "clothsy-ai";
 import sharp from "sharp";
+// The palette colours and their shades, shared with the app (Node runs the TypeScript as is).
+import { PALETTE } from "../src/lib/palette.ts";
 
 const manifestPath = process.argv[2];
 if (!manifestPath) {
@@ -117,9 +119,10 @@ const usualSizeFor = (i) => (i % 6 === 5 ? null : i % 4 === 3 ? USUAL_LETTERS[i 
 const LIVE = {
   "garments/wrap-dress.png": {
     // MAKE: 15 pieces from 13 people ≥ target 12. Cash gap: ₦135,000 of ₦429,000.
-    // Buyers' colour choices favour the sampled Emerald: no colour note.
+    // Colours they'd buy favour the sampled Emerald ("make most of them in Emerald"); 2 suggest
+    // wine, too few for a CHANGE.
     minOrder: 12, breakEven: 10, moneyNeeded: 429_000, depositors: 13, extraPieces: 2,
-    buyColours: ["Emerald", "Emerald", "Mustard", "Emerald", "Emerald", "Mustard", "Emerald", "Emerald", "Emerald", "Mustard"],
+    colourChoices: ["Emerald", "Emerald", "Mustard", "Emerald", "Emerald", "Mustard", "Emerald", "Emerald", "Emerald", "Mustard", "#7a1f2b", "#80222e"],
     answers: [
       ["yes", "buy", 6], ["maybe", "buy", 6], ["no", "buy", 3], [null, "buy", 1],
       ["maybe", "maybe", 5], ["yes", "maybe", 1], [null, "maybe", 2],
@@ -127,8 +130,10 @@ const LIVE = {
     ],
   },
   "garments/kaftan.png": {
-    // CHANGE (provisional): 13 maybes against 4 buys, 3 pieces, target 10.
+    // CHANGE (provisional): 13 maybes against 4 buys, 3 pieces, target 10. And 7 of the 17
+    // interested shoppers suggest shades of wine, which it isn't offered in.
     minOrder: 10, breakEven: 8, moneyNeeded: null, depositors: 3, extraPieces: 0,
+    colourChoices: ["#7a1f2b", "#80222e", "Indigo", "#6e1f2e", "#76202d", "Indigo", "#7c1e30", "Sky blue", "#6a1c29", "#83242f", "#2bb3b1", "Indigo"],
     answers: [
       ["yes", "buy", 2], ["maybe", "buy", 2],
       ["maybe", "maybe", 7], ["yes", "maybe", 3], ["no", "maybe", 2], [null, "maybe", 1],
@@ -154,9 +159,9 @@ const LIVE = {
   },
   "garments/senator.png": {
     // CHANGE (men's): 8 would buy and 3 maybe against a target of 8, only 2 pieces reserved; and
-    // 6 of the 8 buyers chose Navy in the colour preview, though it was sampled in Forest green.
+    // 6 of the 8 who picked a colour chose Navy, though it was sampled in Forest green.
     minOrder: 8, breakEven: 6, moneyNeeded: null, depositors: 2, extraPieces: 0,
-    buyColours: ["Navy", "Navy", "Forest green", "Navy", "Navy", "Navy", "Forest green", "Navy"],
+    colourChoices: ["Navy", "Navy", "Forest green", "Navy", "Navy", "Navy", "Forest green", "Navy"],
     answers: [
       ["yes", "buy", 3], ["maybe", "buy", 3], ["no", "buy", 1], [null, "buy", 1],
       ["maybe", "maybe", 3], ["no", "no", 6], ["yes", "no", 1],
@@ -228,7 +233,13 @@ async function seedCampaign({ slug, title, status, publishedDaysAgo, closesInDay
             garment_image_path: p,
             colourways: g.colourways ?? [],
             // The colour of each colourway, for the shopper's on-phone colour preview.
-            colour_details: (g.colourways ?? []).map((name) => ({ name, hex: g.colourHex?.[name] ?? null, photo_path: null })),
+            // Palette colours use the palette's shade; the designer's own colours their own.
+            colour_details: (g.colourways ?? []).map((name) => ({
+              name,
+              hex: PALETTE.find((c) => c.name.toLowerCase() === name.toLowerCase())?.hex ?? g.colourHex?.[name] ?? null,
+              photo_path: null,
+            })),
+            allow_suggestions: g.allowSuggestions ?? true,
             patterned: g.patterned ?? false,
             sizes: g.sizes ?? ["S", "M", "L", "XL", "XXL"],
             sample_size: g.sampleSize ?? null,
@@ -302,10 +313,14 @@ async function seedCampaign({ slug, title, status, publishedDaysAgo, closesInDay
     // Deposits spread evenly over the time the campaign has been live, so the pace is honest.
     const buyers = rows.filter((r) => r.after === "buy").length;
     let k2 = 0;
-    let b = 0; // buyers so far, for buyColours
+    let c = 0; // interested shoppers so far, for colourChoices
     for (const [k, r] of rows.entries()) {
-      // The colourway a buyer chose in the colour preview (null: they didn't use it).
-      const chose = r.after === "buy" ? (sc.buyColours?.[b++] ?? null) : null;
+      // "This is the colour I'd buy", for interested shoppers in turn: an offered colourway's
+      // name, or a "#hex" the shopper suggested. (null: they didn't mark one.)
+      const pick = r.after === "buy" || r.after === "maybe" ? (sc.colourChoices?.[c++] ?? null) : null;
+      const suggested = typeof pick === "string" && pick.startsWith("#");
+      const chose = pick && !suggested ? pick : null;
+      const choseHex = suggested ? pick : chose ? (d.colour_details.find((x) => x.name === chose)?.hex ?? null) : null;
       const s = shoppers[(k + offset) % shoppers.length];
       const when = new Date(start + ((k + 1) / (rows.length + 1)) * span).toISOString();
       const photo = await samplePhoto(s, when);
@@ -328,6 +343,8 @@ async function seedCampaign({ slug, title, status, publishedDaysAgo, closesInDay
           before_at: when,
           choice: r.after,
           colour: chose,
+          colour_hex: choseHex,
+          colour_suggested: suggested,
           colours_viewed: chose ? [...new Set([d.colourways[0], chose])] : [],
           updated_at: when,
         }),

@@ -14,20 +14,18 @@ export const POST = handle(async (req: Request, ctx: RouteContext<"/api/c/[slug]
   const db = adminClient();
   const { data: design } = await db
     .from("designs")
-    .select("id, colourways")
+    .select("id")
     .eq("id", body.designId)
     .eq("campaign_id", campaign.id)
-    .maybeSingle<{ id: string; colourways: string[] }>();
+    .maybeSingle<{ id: string }>();
   if (!design) throw new HttpError(404, "Design not found", "NOT_FOUND");
 
-  // The colourway chosen in the colour preview: kept only if it is one of this design's.
-  const colour = design.colourways.find((c) => c.toLowerCase() === body.colour?.toLowerCase()) ?? null;
+  // The colour they'd buy is saved on its own (POST /colours), so an answer never overwrites it.
   const { error } = await db.from("reactions").upsert(
     {
       shopper_id: shopperId,
       design_id: body.designId,
       choice: body.choice,
-      colour,
       size: body.size ?? null,
       measurements: body.measurements ?? null,
       updated_at: new Date().toISOString(),

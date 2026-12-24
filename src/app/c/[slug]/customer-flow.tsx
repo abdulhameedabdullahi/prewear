@@ -28,7 +28,7 @@ import { SUSPECT_MESSAGE } from "@/lib/tryon/messages";
 import { Alert, Loader } from "@/components/pw/brand";
 import { BottomSheet, FittingRoom, TryOnReveal, type RoomItem } from "@/components/pw/try-on";
 import { ShareLook } from "./share-look";
-import { ColourPreview, type ColourView, type Swatch } from "./colour-preview";
+import { ColourPreview, useRecolour, type ChosenColour, type PreviewColour, type Swatch } from "./colour-preview";
 import { preloadColourModel } from "@/lib/client/segment";
 import {
   CalendarIcon,
@@ -58,6 +58,8 @@ export type PublicDesign = {
   swatches: Swatch[];
   /** A multi-colour print: the colour preview is only a rough guide. */
   patterned: boolean;
+  /** Shoppers may suggest (and mark) a colour it isn't offered in. */
+  allowSuggestions: boolean;
   sizes: string[];
   allowsCustom: boolean;
   garmentUrl: string | null;
@@ -91,6 +93,9 @@ type TryOnState = {
   /** From the mock provider: shown with a MOCK PREVIEW label. */
   mock?: boolean;
 };
+
+/** The reservation sheet's value for "the colour I suggested". */
+const SUGGESTED = "__suggested";
 
 const api = async (url: string, init?: RequestInit) => {
   const res = await fetch(url, { cache: "no-store", ...init });
@@ -948,11 +953,11 @@ function DesignCard({
       body: JSON.stringify({ designIds: [design.id] }),
     }).catch(() => null);
   }, [slug, design.id]);
+  // The reservation's colour: a colourway's name, or SUGGESTED for the colour they suggested.
   const [colour, setColour] = useState(design.colourways[0] ?? "");
-  // The colour preview on screen (null: the try-on as made), and the colourway the shopper last
-  // picked, which their reaction records.
-  const [colourView, setColourView] = useState<ColourView | null>(null);
-  const [colourPicked, setColourPicked] = useState<string | null>(null);
+  // The colour previewed on their try-on (null: as made), and "This is the colour I'd buy".
+  const [preview, setPreview] = useState<PreviewColour | null>(null);
+  const [chosen, setChosen] = useState<ChosenColour | null>(null);
   // Starts on the size the shopper said they wear, when this design comes in it.
   const [size, setSize] = useState(
     design.sizes.find((s) => s.toLowerCase() === usualSize?.toLowerCase()) ?? design.sizes[0] ?? "",
@@ -996,6 +1001,10 @@ function DesignCard({
   const checking = needsCheck;
   const suspect = tryon?.status === "suspect" || (!!resultUrl && personCheck[resultUrl] === "failed");
   const ready = done && !checking && !suspect;
+  // The previewed colour painted on the shopper's own result, on the phone (no credits).
+  const front = useRecolour(ready ? tryon.resultUrl! : null, preview?.hex ?? null);
+  const shownUrl = front.url ?? tryon?.resultUrl ?? null;
+  const shownColour = front.url ? preview!.name : null;
 
   // Latency stage "shown": tell the server once, when the result is actually on screen.
   const shownRef = useRef<string | null>(null);
@@ -1012,31 +1021,26 @@ function DesignCard({
     ? { bust: Number(m.bust), waist: Number(m.waist), hip: Number(m.hip), length: Number(m.length) }
     : undefined;
 
-  // The variant is chosen in the sheet after "I'd buy this", so reactions carry no colour or size;
-  // the deposit records the real choice.
-  async function react(c: Choice, picked = colourPicked) {
+  // Size is chosen in the sheet after "I'd buy this"; the colour they'd buy is saved on its own
+  // (choose), so an answer never overwrites it.
+  async function react(c: Choice) {
     setChoice(c);
     if (c === "buy") setSheetOpen(true);
     await api(`/api/c/${slug}/reactions`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      // The colourway they chose in the colour preview, if they used it.
-      body: JSON.stringify({ designId: design.id, choice: c, colour: picked ?? undefined }),
+      body: JSON.stringify({ designId: design.id, choice: c }),
     });
   }
 
-  function onColour(view: ColourView | null, picked: string) {
-    setColourView(view);
-    setColourPicked(picked);
-    setColour(picked);
-    // Already answered: keep the recorded colour in step with what they now prefer.
-    if (choice) {
-      api(`/api/c/${slug}/reactions`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ designId: design.id, choice, colour: picked }),
-      }).catch(() => null);
-    }
+  function choose(c: ChosenColour) {
+    setChosen(c);
+    setColour(c.suggested ? SUGGESTED : c.name);
+    api(`/api/c/${slug}/colours`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ designId: design.id, choose: { name: c.suggested ? null : c.name, hex: c.hex } }),
+    }).catch(() => null);
   }
 
   async function deposit(e: React.FormEvent<HTMLFormElement>) {
@@ -1053,7 +1057,10 @@ function DesignCard({
         name: f.get("name"),
         phone: (f.get("phone") as string) || undefined,
         email: (f.get("email") as string) || undefined,
-        colour: colour || undefined,
+        // A suggested colour goes as its hex; the server records it as "not offered yet".
+        ...(colour === SUGGESTED && chosen?.suggested
+          ? { colourHex: chosen.hex, colourSuggested: true }
+          : { colour: colour || undefined, colourHex: chosen && !chosen.suggested && chosen.name === colour ? chosen.hex : undefined }),
         size: custom ? undefined : size || undefined,
         measurements,
       }),
@@ -1093,21 +1100,24 @@ function DesignCard({
       ) : ready ? (
         <>
           <TryOnReveal
-            resultUrl={colourView?.url ?? tryon.resultUrl!}
+            resultUrl={shownUrl!}
             garmentUrl={design.garmentUrl}
             fabricUrl={design.fabricUrl}
             designTitle={design.title}
             mock={tryon.mock}
-            colourPreview={colourView?.colour ?? null}
+            colourPreview={shownColour}
           />
           <ColourPreview
             slug={slug}
             designId={design.id}
-            resultUrl={tryon.resultUrl!}
             swatches={design.swatches}
+            allowSuggestions={design.allowSuggestions}
             patterned={design.patterned}
-            value={colourView}
-            onChange={onColour}
+            preview={preview}
+            onPreview={setPreview}
+            chosen={chosen}
+            onChoose={choose}
+            front={front}
           />
           {/* A colour preview is shared with both labels: the card builder adds them. */}
           <ShareLook
@@ -1115,8 +1125,8 @@ function DesignCard({
             designId={design.id}
             designTitle={design.title}
             brand={brand}
-            imageUrl={colourView?.url ?? tryon.resultUrl!}
-            recolouredTo={colourView?.colour ?? null}
+            imageUrl={shownUrl!}
+            recolouredTo={shownColour}
           />
         </>
       ) : done && checking ? (
@@ -1205,7 +1215,8 @@ function DesignCard({
             <div className="flex flex-col gap-0.5">
               <span className="title">{design.title}</span>
               <span className="body-sm text-muted">
-                {[colour, custom ? "Custom measurements" : size].filter(Boolean).join(" · ")} · by {brand}
+                {[colour === SUGGESTED ? chosen?.name : colour, custom ? "Custom measurements" : size].filter(Boolean).join(" · ")} · by{" "}
+                {brand}
               </span>
             </div>
           </div>
@@ -1213,7 +1224,7 @@ function DesignCard({
           {design.colourways.length > 0 && (
             <fieldset className="flex flex-col gap-2">
               <legend className="pw-label mb-2">
-                Colour · <span className="text-muted">{colour}</span>
+                Colour · <span className="text-muted">{colour === SUGGESTED ? chosen?.name : colour}</span>
               </legend>
               <div className="pw-chips">
                 {design.colourways.map((c) => (
@@ -1221,7 +1232,19 @@ function DesignCard({
                     {c}
                   </button>
                 ))}
+                {chosen?.suggested && (
+                  <button type="button" className="pw-chip gap-2!" aria-pressed={colour === SUGGESTED} onClick={() => setColour(SUGGESTED)}>
+                    <span aria-hidden="true" className="size-4 rounded-full border border-line-strong" style={{ background: chosen.hex }} />
+                    {chosen.name} (your suggestion)
+                  </button>
+                )}
               </div>
+              {colour === SUGGESTED && (
+                <p className="pw-help">
+                  Not offered yet: this tells {brand} you’d buy it in this colour. It may not be made in it. The deposit terms
+                  below still apply.
+                </p>
+              )}
             </fieldset>
           )}
 

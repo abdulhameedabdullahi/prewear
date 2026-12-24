@@ -2,7 +2,7 @@ import { designerFromRequest } from "@/lib/auth";
 import { handle, HttpError, json } from "@/lib/http";
 import { normaliseGarment, readUpload } from "@/lib/images";
 import { adminClient, BUCKETS } from "@/lib/supabase/admin";
-import { parseDesignForm } from "@/lib/design-form";
+import { allowSuggestions, parseDesignForm } from "@/lib/design-form";
 import { checkFile, checkGarmentPhoto } from "@/lib/tryon/checks";
 import { ownDesign } from "@/lib/design-actions";
 import { storeColourDetails, storeFabric } from "@/lib/fabric";
@@ -58,6 +58,7 @@ export const PATCH = handle(async (req: Request, ctx: RouteContext<"/api/designs
   const colours = await storeColourDetails(supabase, user.id, design.campaign_id, form, f.colourways, previous);
   update.colour_details = colours.details;
   update.patterned = form.get("patterned") === "on";
+  update.allow_suggestions = allowSuggestions(form);
 
   // Optional fabric close-up: a new one replaces the old; "removeFabric" takes it away.
   const oldFabric = (design as { fabric_image_path?: string | null }).fabric_image_path ?? null;

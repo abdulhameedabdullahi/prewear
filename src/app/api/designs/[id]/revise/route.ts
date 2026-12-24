@@ -89,6 +89,7 @@ export const POST = handle(async (_req: Request, ctx: RouteContext<"/api/designs
     colourways: design.colourways,
     colour_details: colourDetails,
     patterned: design.patterned,
+    allow_suggestions: design.allow_suggestions,
     sizes: design.sizes,
     sample_size: design.sample_size,
     allows_custom: design.allows_custom,

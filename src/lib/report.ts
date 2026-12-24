@@ -1,6 +1,7 @@
 // Pure report logic: no database, no server-only imports, so it is unit-tested and shared with
 // the dashboard. The data comes from report-data.ts.
 import type { Verdict } from "./verdict.ts";
+import type { WantedColour } from "./palette.ts";
 import { formatNaira } from "./format.ts";
 import { SIZE_GROUPS, SIZE_GROUP_MIN_ANSWERS, sizeGroup, type PieceMatrix, type SizeGroupKey, type SizeRow } from "./sizes.ts";
 
@@ -40,8 +41,12 @@ export type DesignStats = {
   committedNgn: number;
   topSize: string | null;
   topColour: string | null;
-  /** Buyers prefer another colour than the sample's (verdict.ts colourAdvice), or null. */
+  /** A colour to add or switch to (verdict.ts colourAdvice), or null. */
   colourNote: string | null;
+  /** Which offered colour to make most of (verdict.ts colourAdvice), or null. */
+  produceNote: string | null;
+  /** "Colours customers want": interested shoppers' colour choices, most wanted first. */
+  wantedColours: WantedColour[];
   customCount: number;
   score: number;
   effect: TryonEffect;

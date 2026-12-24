@@ -5,6 +5,7 @@ import { BUCKETS } from "@/lib/supabase/admin";
 import sharp from "sharp";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isHex, type ColourDetail } from "@/lib/colourways";
+import { paletteColour } from "@/lib/palette";
 
 /** Long side of the stored fabric close-up: enough to see weave and print, small to load. */
 export const FABRIC_MAX_SIDE = 1024;
@@ -62,7 +63,9 @@ export async function storeColourDetails(
       if (photoPath) unused.push(photoPath);
       photoPath = photo;
     }
-    details.push({ name, hex: isHex(hex) ? hex.toLowerCase() : (before?.hex ?? null), photo_path: photoPath });
+    // A palette colour always paints with the palette's own shade (lib/palette.ts).
+    const palette = paletteColour(name);
+    details.push({ name, hex: palette ? palette.hex : isHex(hex) ? hex.toLowerCase() : (before?.hex ?? null), photo_path: photoPath });
   }
   // Colourways taken off the list: their photos go too.
   for (const p of previous) if (p.photo_path && !details.some((d) => d.photo_path === p.photo_path)) unused.push(p.photo_path);

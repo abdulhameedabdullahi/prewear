@@ -70,6 +70,13 @@ export const preorderBody = z
       .optional(),
     email: z.email().optional(),
     colour: z.string().max(40).optional(),
+    /** The colour's shade, and whether it's one the shopper suggested (then colour is left out). */
+    colourHex: z
+      .string()
+      .regex(/^#[0-9a-fA-F]{6}$/)
+      .transform((v) => v.toLowerCase())
+      .optional(),
+    colourSuggested: z.boolean().optional(),
     size: z.string().max(20).optional(),
     measurements: measurements.optional(),
   })

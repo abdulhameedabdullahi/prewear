@@ -12,7 +12,10 @@
       "priceNgn": 45000,
       "colourways": [
         "Emerald",
-        "Mustard"
+        "Mustard",
+        "Burnt orange",
+        "Royal blue",
+        "Blush pink"
       ],
       "threshold": 10,
       "demand": 0.55,
@@ -27,10 +30,7 @@
         "20"
       ],
       "sampleSize": "10",
-      "colourHex": {
-        "Emerald": "#1f7a4d",
-        "Mustard": "#d9a21b"
-      },
+      "colourHex": {},
       "patterned": true
     },
     {
@@ -39,7 +39,11 @@
       "priceNgn": 38000,
       "colourways": [
         "Indigo",
-        "Rust"
+        "Rust",
+        "Navy",
+        "Sky blue",
+        "Burnt orange",
+        "Gold"
       ],
       "threshold": 10,
       "demand": 0.35,
@@ -66,7 +70,9 @@
       "priceNgn": 65000,
       "colourways": [
         "Gold",
-        "Wine"
+        "Wine",
+        "Emerald",
+        "Royal blue"
       ],
       "threshold": 8,
       "demand": 0.2,
@@ -84,10 +90,7 @@
         "20"
       ],
       "sampleSize": "10",
-      "colourHex": {
-        "Gold": "#c9a13b",
-        "Wine": "#6e1f2e"
-      },
+      "colourHex": {},
       "patterned": true
     },
     {
@@ -96,7 +99,10 @@
       "priceNgn": 120000,
       "colourways": [
         "Ivory",
-        "Champagne"
+        "Champagne",
+        "Gold",
+        "Sky blue",
+        "Black"
       ],
       "audience": "men",
       "campaigns": [
@@ -111,7 +117,6 @@
       ],
       "sampleSize": "M",
       "colourHex": {
-        "Ivory": "#efe6d2",
         "Champagne": "#d9c39a"
       },
       "patterned": false
@@ -122,7 +127,10 @@
       "priceNgn": 55000,
       "colourways": [
         "Forest green",
-        "Navy"
+        "Navy",
+        "Black",
+        "Wine",
+        "Royal blue"
       ],
       "audience": "men",
       "campaigns": [
@@ -136,10 +144,7 @@
         "XXL"
       ],
       "sampleSize": "M",
-      "colourHex": {
-        "Forest green": "#1f4d2e",
-        "Navy": "#1f2a4d"
-      },
+      "colourHex": {},
       "patterned": false
     },
     {
@@ -148,7 +153,11 @@
       "priceNgn": 42000,
       "colourways": [
         "Indigo",
-        "Rust"
+        "Rust",
+        "Navy",
+        "Sky blue",
+        "Burnt orange",
+        "Mustard"
       ],
       "audience": "unisex",
       "campaigns": [

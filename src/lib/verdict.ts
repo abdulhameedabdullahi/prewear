@@ -32,10 +32,23 @@ export const DROP_MAX_BUY_SHARE = 0.2;
  */
 export const PACE_MIN_DAYS = 2;
 
-/** The colour rule needs at least this many "I'd buy this" answers that name a colourway. */
+/**
+ * Colour rules use "This is the colour I'd buy" from interested shoppers (said "I'd buy this" or
+ * "Maybe"). A colour the design isn't offered in yet triggers CHANGE when at least this many
+ * interested shoppers chose it...
+ */
+export const MIN_SHOPPERS_FOR_NEW_COLOUR = 5;
+
+/** ...and they are at least this share of all interested shoppers (0.3: 5 of 15, 7 of 20). */
+export const NEW_COLOUR_SHARE = 0.3;
+
+/** Offered colours: at least this many interested shoppers must have picked a colour... */
 export const MIN_BUYERS_FOR_COLOUR = 5;
 
-/** ...and at least this share of them must prefer one colour other than the sampled one. */
+/**
+ * ...and one colour must have at least this share of those picks. If it isn't the sampled colour
+ * (the first colourway), that's a CHANGE; if it is, the verdict says to make most of them in it.
+ */
 export const COLOUR_PREFERENCE_SHARE = 0.5;
 
 export type VerdictKind = "make" | "change" | "drop" | "at_risk" | "keep";
@@ -61,8 +74,10 @@ export type VerdictInput = {
   pieces: number;
   topSize: string | null;
   topColour: string | null;
-  /** From colourAdvice: buyers prefer a colour other than the sample's. Optional. */
+  /** From colourAdvice: a colour to add or to switch to. Can make the verdict CHANGE. */
   colourNote?: string | null;
+  /** From colourAdvice: which offered colour to make most of. Added to MAKE, TARGET AT RISK and KEEP COLLECTING. */
+  produceNote?: string | null;
 };
 
 export type CampaignTiming = {
@@ -102,6 +117,7 @@ function targetText(d: VerdictInput) {
 }
 
 const colourTail = (d: VerdictInput) => (d.colourNote ? ` ${d.colourNote}` : "");
+const produceTail = (d: VerdictInput) => (d.produceNote ? ` ${d.produceNote}` : "");
 
 function mostly(d: VerdictInput, lead: string) {
   const parts = [d.topSize, d.topColour && `in ${d.topColour}`].filter(Boolean).join(" ");
@@ -120,21 +136,42 @@ function interestReason(d: VerdictInput, target: number): string | null {
   return null;
 }
 
+export type ColourTally = { name: string; offered: boolean; shoppers: number };
+export type ColourAdvice = { change: string | null; produce: string | null };
+
 /**
- * "9 of 14 who'd buy prefer Emerald, but you sampled it in Mustard. Consider making it in
- * Emerald." From the colourway each shopper chose in their reaction (in the colour preview).
- * null when too few named a colour, no colour has COLOUR_PREFERENCE_SHARE of them, or the
- * favourite is the sampled colour.
+ * What interested shoppers' colour choices say (lib/palette.ts wantedColours makes the tally:
+ * suggested colours already grouped under a reference name). In order:
+ *  1. A colour not offered yet, chosen by MIN_SHOPPERS_FOR_NEW_COLOUR and NEW_COLOUR_SHARE of
+ *     interested shoppers: "7 of 15 interested shoppers want it in wine, which you don't offer
+ *     yet. Consider adding wine." (CHANGE)
+ *  2. An offered colour with COLOUR_PREFERENCE_SHARE of the picks, not the sampled one: "6 of 8
+ *     interested shoppers who picked a colour prefer Navy, but you sampled it in Forest green.
+ *     Consider making it in Navy." (CHANGE)
+ *  3. The same, when it is the sampled colour: "Make most of them in Emerald: 7 of 10 who picked
+ *     a colour chose it." (a note, not a CHANGE)
  */
-export function colourAdvice(buyerColours: (string | null)[], sampleColour: string | null): string | null {
-  const named = buyerColours.filter((c): c is string => !!c);
-  if (!sampleColour || named.length < MIN_BUYERS_FOR_COLOUR) return null;
-  const counts = new Map<string, number>();
-  for (const c of named) counts.set(c.toLowerCase(), (counts.get(c.toLowerCase()) ?? 0) + 1);
-  const [topKey, top] = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
-  if (topKey === sampleColour.toLowerCase() || top < COLOUR_PREFERENCE_SHARE * named.length) return null;
-  const name = named.find((c) => c.toLowerCase() === topKey)!;
-  return `${top} of ${named.length} who’d buy prefer ${name}, but you sampled it in ${sampleColour}. Consider making it in ${name}.`;
+export function colourAdvice(tally: ColourTally[], interested: number, sampleColour: string | null): ColourAdvice {
+  const byCount = [...tally].sort((a, b) => b.shoppers - a.shoppers);
+  const fresh = byCount.find((c) => !c.offered);
+  if (fresh && fresh.shoppers >= MIN_SHOPPERS_FOR_NEW_COLOUR && fresh.shoppers >= NEW_COLOUR_SHARE * interested) {
+    const name = fresh.name.toLowerCase();
+    return {
+      change: `${fresh.shoppers} of ${interested} interested shoppers want it in ${name}, which you don’t offer yet. Consider adding ${name}.`,
+      produce: null,
+    };
+  }
+  const offered = byCount.filter((c) => c.offered);
+  const picks = offered.reduce((n, c) => n + c.shoppers, 0);
+  const top = offered[0];
+  if (!top || picks < MIN_BUYERS_FOR_COLOUR || top.shoppers < COLOUR_PREFERENCE_SHARE * picks) return { change: null, produce: null };
+  if (sampleColour && top.name.toLowerCase() !== sampleColour.toLowerCase()) {
+    return {
+      change: `${top.shoppers} of ${picks} interested shoppers who picked a colour prefer ${top.name}, but you sampled it in ${sampleColour}. Consider making it in ${top.name}.`,
+      produce: null,
+    };
+  }
+  return { change: null, produce: `Make most of them in ${top.name}: ${top.shoppers} of ${picks} who picked a colour chose it.` };
 }
 
 /** Projected pieces at close if deposits keep coming at the pace so far; null if too early to say. */
@@ -154,7 +191,7 @@ export function verdictFor(d: VerdictInput, campaign: CampaignTiming, now = new 
 
   // Deposits always count, whatever n is: the target is the designer's own production number.
   if (d.pieces >= target) {
-    return verdict("make", `${plural(d.pieces, "piece")} reserved, reaching ${targetText(d)}.${mostly(d, "Mostly")}`);
+    return verdict("make", `${plural(d.pieces, "piece")} reserved, reaching ${targetText(d)}.${mostly(d, "Mostly")}${produceTail(d)}`);
   }
 
   if (isClosed(campaign, now)) {
@@ -182,10 +219,10 @@ export function verdictFor(d: VerdictInput, campaign: CampaignTiming, now = new 
   if (projected !== null && projected < target) {
     return verdict(
       "at_risk",
-      `${plural(d.pieces, "piece")} reserved of ${targetText(d)}. At this pace it reaches about ${Math.floor(projected)} by closing. Consider changing it or dropping it.`,
+      `${plural(d.pieces, "piece")} reserved of ${targetText(d)}. At this pace it reaches about ${Math.floor(projected)} by closing. Consider changing it or dropping it.${produceTail(d)}`,
     );
   }
-  return verdict("keep", `${plural(d.pieces, "piece")} reserved of ${targetText(d)}: ${target - d.pieces} more needed to make it.`);
+  return verdict("keep", `${plural(d.pieces, "piece")} reserved of ${targetText(d)}: ${target - d.pieces} more needed to make it.${produceTail(d)}`);
 }
 
 const list = (names: string[]) =>

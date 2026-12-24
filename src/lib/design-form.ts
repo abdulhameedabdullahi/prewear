@@ -31,3 +31,12 @@ export function parseDesignForm(form: FormData) {
   if (f.sampleSize && !sample) throw new HttpError(422, `Sample size ${f.sampleSize} isn’t one of your sizes`, "INVALID");
   return { ...f, sampleSize: sample || null };
 }
+
+/**
+ * "Let customers suggest other colours" (on by default). The form sends a hidden "off" before the
+ * checkbox's "on", so an unticked box still says so and a form without the field keeps it on.
+ */
+export function allowSuggestions(form: FormData) {
+  const values = form.getAll("allowSuggestions");
+  return values.length === 0 || values.includes("on");
+}
