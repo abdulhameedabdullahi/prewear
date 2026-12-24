@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { evaluateShopperPoses, resultHasPerson, type Landmark } from "./pose-rules.ts";
+import { evaluateShopperPoses, MIN_VISIBILITY_BACK, resultHasPerson, type Landmark } from "./pose-rules.ts";
 
 /** A 33-point pose with every point in view, optionally overriding some. */
 function pose(overrides: Record<number, Partial<Landmark>> = {}): Landmark[] {
@@ -40,5 +40,35 @@ describe("resultHasPerson", () => {
   it("needs at least one pose", () => {
     assert.equal(resultHasPerson([]), false);
     assert.equal(resultHasPerson([pose()]), true);
+  });
+});
+
+describe("evaluateShopperPoses for a back photo", () => {
+  // Facing away: no face (nose, eyes, ears: points 0–10 barely visible), and MediaPipe scores
+  // the shoulders and hips lower than it would from the front.
+  const facingAway = (shoulderHip: number) => {
+    const face = Object.fromEntries(Array.from({ length: 11 }, (_, i) => [i, { visibility: 0.05 }]));
+    return pose({ ...face, 11: { visibility: shoulderHip }, 12: { visibility: shoulderHip }, 23: { visibility: shoulderHip }, 24: { visibility: shoulderHip } });
+  };
+
+  it("passes a person facing away: shoulders and hips visible, no face", () => {
+    assert.deepEqual(evaluateShopperPoses([facingAway(0.4)], "back"), { ok: true, people: 1 });
+  });
+
+  it("the same photo would fail as a front photo (that cut-off is stricter)", () => {
+    assert.equal(evaluateShopperPoses([facingAway(0.4)]).ok, false);
+  });
+
+  it("the back cut-off is inclusive, and below it asks to step back", () => {
+    assert.equal(evaluateShopperPoses([facingAway(MIN_VISIBILITY_BACK)], "back").ok, true);
+    const v = evaluateShopperPoses([facingAway(MIN_VISIBILITY_BACK - 0.01)], "back");
+    assert.equal(!v.ok && v.code, "BODY_NOT_VISIBLE");
+    assert.match(!v.ok ? v.message : "", /from behind/);
+  });
+
+  it("still needs exactly one person, and hips inside the frame", () => {
+    assert.equal(!evaluateShopperPoses([], "back").ok && "NO_PERSON", "NO_PERSON");
+    assert.equal(evaluateShopperPoses([facingAway(0.6), facingAway(0.6)], "back").ok, false);
+    assert.equal(evaluateShopperPoses([pose({ 24: { y: 1.08 } })], "back").ok, false);
   });
 });

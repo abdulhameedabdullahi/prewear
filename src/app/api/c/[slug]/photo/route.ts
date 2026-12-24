@@ -6,11 +6,13 @@ import { adminClient, BUCKETS } from "@/lib/supabase/admin";
 import { normalisePhoto, readUpload } from "@/lib/images";
 import { checkFile, checkNotSameImage, checkShopperPhoto, dHash, type CheckFailure } from "@/lib/tryon/checks";
 import { campaignGarments } from "@/lib/tryon/pipeline";
+import { hexDistance } from "@/lib/tryon/caps";
 import { clientIp, sha256 } from "@/lib/crypto";
 import { rateLimit } from "@/lib/rate-limit";
 import { poseSchema } from "@/lib/validation/schemas";
 import { audit } from "@/lib/audit";
 import { deleteShopperPhotos } from "@/lib/photo-deletion";
+import { CONSENT_TEXT_VERSION } from "@/lib/consent";
 
 /**
  * F8 checks, in order, stopping at the first that fails. Nothing is stored and no credit is
@@ -47,14 +49,18 @@ export const POST = handle(async (req: Request, ctx: RouteContext<"/api/c/[slug]
     Number.isFinite(tapped) && Number.isFinite(sent) && tapped > 0 && sent >= tapped && sent - tapped < 120_000
       ? receivedAt - (sent - tapped)
       : receivedAt;
+  // "back": a photo of the shopper facing away, for the back view of designs with a back photo.
+  const side = form.get("side") === "back" ? "back" : "front";
+  const db = adminClient();
+  if (side === "back") await assertBackViewPossible(db, campaign.id, shopperId);
   const clean = await normalisePhoto(await readUpload(form.get("photo") as File | null));
   const problems = await photoProblems(clean, campaign.id);
+  if (!problems.length && side === "back") problems.push(...(await sameAsFront(db, shopperId, clean)));
   if (problems.length) {
     return json({ ok: false, problems: problems.map((p) => p.message), codes: problems.map((p) => p.code) }, { status: 422 });
   }
 
   const hash = sha256(clean);
-  const db = adminClient();
   const path = `${campaign.id}/${shopperId}/${hash}.jpg`;
   const up = await db.storage
     .from(BUCKETS.photos)
@@ -63,11 +69,11 @@ export const POST = handle(async (req: Request, ctx: RouteContext<"/api/c/[slug]
 
   const { data, error } = await db
     .from("photos")
-    .insert({ shopper_id: shopperId, storage_path: path, sha256: hash, pose: parsePose(form.get("pose")), dhash: (await dHash(clean)).toString(16).padStart(16, "0"), timings: { submitted, uploaded: Date.now() } } as never)
+    .insert({ shopper_id: shopperId, side, storage_path: path, sha256: hash, pose: parsePose(form.get("pose")), dhash: (await dHash(clean)).toString(16).padStart(16, "0"), timings: { submitted, uploaded: Date.now() } } as never)
     .select("id")
     .single<{ id: string }>();
   if (error) throw error;
-  await audit(`shopper:${shopperId}`, "photo.uploaded", "photo", data.id);
+  await audit(`shopper:${shopperId}`, "photo.uploaded", "photo", data.id, { side });
   return json({ ok: true, photoId: data.id }, { status: 201 });
 });
 
@@ -111,6 +117,62 @@ export const DELETE = handle(async (_req: Request, ctx: RouteContext<"/api/c/[sl
   await audit(`shopper:${shopperId}`, "photo.deleted", "shopper", shopperId, { count: deleted, by: "shopper" });
   return json({ ok: true, deleted });
 });
+
+type Db = ReturnType<typeof adminClient>;
+
+/** A back photo needs a front photo first (the back view comes after it) and a design with a back photo. */
+async function assertBackViewPossible(db: Db, campaignId: string, shopperId: string) {
+  const [{ count: fronts }, { count: backs }] = await Promise.all([
+    db.from("photos").select("id", { count: "exact", head: true }).eq("shopper_id", shopperId).eq("side", "front").is("deleted_at", null),
+    db.from("designs").select("id", { count: "exact", head: true }).eq("campaign_id", campaignId).not("back_image_path", "is", null),
+  ]);
+  if (!fronts) throw new HttpError(409, "Add a photo of your front first.", "NO_PHOTO");
+  if (!backs) throw new HttpError(409, "No design here has a back view.", "NO_BACK_IMAGE");
+  // Consent given before the text covered back photos doesn't cover one: ask again first.
+  const { data: consent } = await db
+    .from("consents")
+    .select("consent_text_version")
+    .eq("shopper_id", shopperId)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle<{ consent_text_version: string }>();
+  if (consent?.consent_text_version !== CONSENT_TEXT_VERSION) {
+    throw new HttpError(409, "Please read and accept the updated consent, which covers a photo of your back.", "CONSENT_UPDATED");
+  }
+}
+
+/**
+ * A back photo this close to the front one (dHash bits, 0–64) is the same picture sent again.
+ * Much stricter than the garment check (6): a real back photo, taken in the same spot and pose,
+ * can look alike at that coarse scale, and must not be refused. Re-sending the same file always
+ * matches (identical bytes after clean-up, or distance 0–2).
+ */
+const SAME_AS_FRONT_MAX_DISTANCE = 2;
+
+/** The same picture as their front photo: the back view needs them facing away. */
+async function sameAsFront(db: Db, shopperId: string, clean: Buffer): Promise<CheckFailure[]> {
+  const { data: front } = await db
+    .from("photos")
+    .select("sha256, dhash")
+    .eq("shopper_id", shopperId)
+    .eq("side", "front")
+    .is("deleted_at", null)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle<{ sha256: string; dhash: string | null }>();
+  if (!front) return [];
+  const mine = (await dHash(clean)).toString(16).padStart(16, "0");
+  const same = front.sha256 === sha256(clean) || (!!front.dhash && hexDistance(front.dhash, mine) <= SAME_AS_FRONT_MAX_DISTANCE);
+  return same
+    ? [
+        {
+          code: "SAME_IMAGE",
+          severity: "block",
+          message: "That’s the same photo as your front one. Turn around so your back faces the camera, and take a new one.",
+        },
+      ]
+    : [];
+}
 
 /** The browser's body landmarks for this photo: 33 points, fractions of the frame. Anything else is dropped. */
 function parsePose(raw: FormDataEntryValue | null) {

@@ -139,3 +139,15 @@ html, body { margin: 0; background: var(--surface-page); color: var(--text-prima
 /* Selected secondary answer in the ReactionBar keeps a fill. */
 .pw-btn--secondary[aria-pressed="true"] { background: var(--surface-sunken); border-color: var(--text-primary); }
 .pw-btn--primary[aria-pressed="true"] { background: var(--accent-hover); }
+/* Front/back card: tap, swipe or the Front/Back buttons turn it over. No turning animation
+   under reduced motion: it just switches. */
+.pw-flip { perspective: 1400px; touch-action: pan-y; cursor: pointer; }
+.pw-flip__inner { position: relative; transform-style: preserve-3d; transition: transform 520ms var(--ease-out); }
+.pw-flip[data-side="back"] .pw-flip__inner { transform: rotateY(180deg); }
+.pw-flip__face { backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.pw-flip__face--back { position: absolute; inset: 0; transform: rotateY(180deg); }
+@media (prefers-reduced-motion: reduce) {
+  .pw-flip__inner { transition: none; transform: none !important; }
+  .pw-flip__face--back { transform: none; }
+  .pw-flip[data-side="front"] .pw-flip__face--back, .pw-flip[data-side="back"] .pw-flip__face--front { visibility: hidden; }
+}

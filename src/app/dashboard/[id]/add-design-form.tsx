@@ -28,6 +28,7 @@ export type EditableDesign = {
   break_even_pieces: number;
   money_needed_ngn: number | null;
   fabric_image_path?: string | null;
+  back_image_path?: string | null;
 };
 
 export function AddDesignForm({
@@ -49,6 +50,7 @@ export function AddDesignForm({
   const editing = Boolean(design);
   const [fileName, setFileName] = useState("");
   const [fabricName, setFabricName] = useState("");
+  const [backName, setBackName] = useState("");
   // Colours offered: palette colours ticked, plus the designer's own named colours. The one in the
   // garment photo ("sample") goes first: the try-on shows it, and verdicts compare against it.
   const [ticked, setTicked] = useState<string[]>(() => (design?.colourways ?? []).flatMap((c) => paletteColour(c)?.name ?? []));
@@ -90,6 +92,7 @@ export function AddDesignForm({
     }
     setFileName("");
     setFabricName("");
+    setBackName("");
     setColourFiles({});
     router.refresh();
   }
@@ -117,6 +120,31 @@ export function AddDesignForm({
             onChange={(e) => setFileName(e.target.files?.[0]?.name ?? "")}
           />
         </label>
+
+        <div className="pw-field">
+          <span className="pw-label">Back of the garment (optional)</span>
+          <p className="pw-help">
+            The same garment from behind, framed like the front: flat lay, mannequin or model on a plain ground, the garment
+            filling most of the frame. JPG or PNG. With it, shoppers can ask for a real AI try-on of the back (it uses one
+            of their try-ons). Without it, the back view doesn’t appear for this design.
+          </p>
+          <label className="pw-btn pw-btn--secondary cursor-pointer self-start focus-within:outline-2 focus-within:outline-focus">
+            {backName || (design?.back_image_path ? "Replace back photo" : "Choose back photo")}
+            <input
+              name="back"
+              type="file"
+              accept="image/jpeg,image/png"
+              className="sr-only"
+              onChange={(e) => setBackName(e.target.files?.[0]?.name ?? "")}
+            />
+          </label>
+          {editing && design?.back_image_path && !backName && (
+            <label className="pw-check">
+              <input name="removeBack" type="checkbox" value="1" />
+              <span>Remove the back photo</span>
+            </label>
+          )}
+        </div>
 
         <div className="pw-field">
           <span className="pw-label">Real fabric close-up (optional)</span>

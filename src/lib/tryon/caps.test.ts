@@ -2,6 +2,9 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import sharp from "sharp";
 import {
+  capRefusal,
+  shopperSpend,
+  type SpendRow,
   CAP_MESSAGES,
   hexDistance,
   informativeHash,
@@ -46,5 +49,66 @@ describe("caps", () => {
     const [a, b] = [await hex(await sharp(fine(12)).jpeg().toBuffer()), await hex(await sharp(fine(20)).jpeg().toBuffer())];
     assert.ok(hexDistance(a, b) <= PHOTO_CACHE_MAX_DISTANCE, "two different fine patterns hash alike");
     assert.equal(informativeHash(a), false);
+  });
+});
+
+describe("back views count towards the caps like any try-on", () => {
+  // Rows as the mock provider leaves them: a mock try-on is never charged, so a finished one
+  // only counts while in flight. Real (Clothsy) rows carry "tryon.success" once charged.
+  const front = (design: string, status = "done", charged = ["tryon.success"]): SpendRow => ({ design_id: design, side: "front", status, charged });
+  const back = (design: string, status = "done", charged = ["tryon.success"]): SpendRow => ({ design_id: design, side: "back", status, charged });
+  const refusal = (rows: SpendRow[], designId: string) =>
+    capRefusal({
+      perDesign: shopperSpend(rows, designId),
+      perShopper: shopperSpend(rows),
+      perIp: 0,
+      perCampaign: 0,
+      campaignCap: 100,
+      creditsStopped: false,
+    });
+
+  it("a back view is one try-on, on its design and across the campaign", () => {
+    const rows = [front("a"), back("a")];
+    assert.equal(shopperSpend(rows, "a"), 2);
+    assert.equal(shopperSpend(rows), 2);
+  });
+
+  it("front and back of one design use up that design's cap", () => {
+    assert.equal(PER_SHOPPER_PER_DESIGN, 2);
+    assert.equal(refusal([front("a")], "a"), null); // the back view may start
+    assert.equal(refusal([front("a"), back("a")], "a"), "SHOPPER_DESIGN_CAP");
+  });
+
+  it("a back view queued or running already counts", () => {
+    assert.equal(shopperSpend([front("a"), back("a", "queued", [])], "a"), 2);
+    assert.equal(shopperSpend([front("a"), back("a", "pending", [])], "a"), 2);
+  });
+
+  it("with every front tried on, the campaign cap leaves no back view", () => {
+    const fronts = ["a", "b", "c", "d", "e"].map((d) => front(d));
+    assert.equal(fronts.length, PER_SHOPPER_PER_CAMPAIGN);
+    assert.equal(refusal(fronts, "a"), "SHOPPER_CAP"); // the back of "a" can't start
+    assert.equal(refusal(fronts.slice(0, 4), "a"), null);
+    assert.equal(refusal([...fronts.slice(0, 4), back("a")], "b"), "SHOPPER_CAP");
+  });
+
+  it("a failed or flagged back view doesn't count against the shopper", () => {
+    assert.equal(shopperSpend([front("a"), back("a", "failed", [])], "a"), 1);
+    assert.equal(shopperSpend([front("a"), back("a", "suspect", ["tryon.suspect"])], "a"), 1);
+  });
+
+  it("a finished mock back view spends nothing and counts nothing", () => {
+    assert.equal(shopperSpend([back("a", "done", [])]), 0);
+  });
+
+  it("a charged back view still counts after the photo is deleted", () => {
+    assert.equal(shopperSpend([back("a", "failed", ["tryon.success"])]), 1);
+  });
+
+  it("the global stop still applies to back views", () => {
+    assert.equal(
+      capRefusal({ perDesign: 1, perShopper: 1, perIp: 0, perCampaign: 0, campaignCap: 100, creditsStopped: true }),
+      "CREDIT_STOP",
+    );
   });
 });

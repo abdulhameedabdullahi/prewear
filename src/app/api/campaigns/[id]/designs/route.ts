@@ -1,9 +1,7 @@
 import { designerFromRequest } from "@/lib/auth";
 import { handle, HttpError, json } from "@/lib/http";
-import { normaliseGarment, readUpload } from "@/lib/images";
-import { BUCKETS } from "@/lib/supabase/admin";
 import { allowSuggestions, parseDesignForm } from "@/lib/design-form";
-import { checkFile, checkGarmentPhoto } from "@/lib/tryon/checks";
+import { storeBackGarment, storeGarment } from "@/lib/garment";
 import { storeColourDetails, storeFabric } from "@/lib/fabric";
 
 /** Multipart: garment image + fields. Uploads with the designer's own session (storage RLS). */
@@ -22,17 +20,10 @@ export const POST = handle(async (req: Request, ctx: RouteContext<"/api/campaign
     .eq("campaign_id", campaignId);
   if ((count ?? 0) >= 5) throw new HttpError(409, "A campaign can have at most 5 designs", "TOO_MANY");
 
-  const garment = await normaliseGarment(await readUpload(form.get("garment") as File | null));
   // Catch a garment photo that would waste shoppers' try-ons, before it's stored.
-  const file = await checkFile(garment, "garment");
-  const framing = file.ok ? await checkGarmentPhoto(garment) : null;
-  const failures = [...file.failures, ...(framing?.failures ?? [])];
-  const stop = failures.find((f) => f.severity === "block");
-  if (stop) throw new HttpError(422, stop.message, stop.code);
-
-  const path = `${user.id}/${campaignId}/${crypto.randomUUID()}.jpg`;
-  const up = await supabase.storage.from(BUCKETS.garments).upload(path, garment, { contentType: "image/jpeg" });
-  if (up.error) throw up.error;
+  const { path, warnings } = await storeGarment(supabase, user.id, campaignId, form.get("garment") as File | null);
+  // Optional back of the garment, with the same checks: shoppers can then see a real back view.
+  const back = await storeBackGarment(supabase, user.id, campaignId, form.get("back"));
 
   const fabricPath = await storeFabric(supabase, user.id, campaignId, form.get("fabric"));
   const colours = await storeColourDetails(supabase, user.id, campaignId, form, f.colourways, []);
@@ -59,9 +50,10 @@ export const POST = handle(async (req: Request, ctx: RouteContext<"/api/campaign
       break_even_pieces: f.breakEvenPieces,
       money_needed_ngn: f.moneyNeededNgn ?? null,
       fabric_image_path: fabricPath,
+      back_image_path: back?.path ?? null,
     })
     .select("id")
     .single();
   if (error) throw error;
-  return json({ ...data, warnings: failures.map((f) => f.message) }, { status: 201 });
+  return json({ ...data, warnings: [...warnings, ...(back?.warnings ?? [])] }, { status: 201 });
 });

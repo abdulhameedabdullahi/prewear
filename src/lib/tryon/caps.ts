@@ -43,6 +43,45 @@ export function hexDistance(a: string, b: string) {
   return (BigInt(`0x${a}`) ^ BigInt(`0x${b}`)).toString(2).replace(/0/g, "").length;
 }
 
+/** Waiting in our queue or running at Clothsy: will cost a credit unless it fails. */
+export const IN_FLIGHT_STATUSES = ["queued", "pending"] as const;
+
+/** One of a shopper's try-ons, front or back, with the ledger reasons charged for it. */
+export type SpendRow = { design_id: string; side: "front" | "back"; status: string; charged: string[] };
+
+/**
+ * Try-ons that count towards a shopper's own caps: in flight now, or charged as a success. A
+ * back view is a real try-on and counts exactly like a front one. Failed ones were refunded and
+ * suspect ones weren't the shopper's fault, so neither counts; mock ones are never charged.
+ * Charges stay counted after a photo is deleted, so replacing a photo can't reset the caps.
+ */
+export function shopperSpend(rows: SpendRow[], designId?: string) {
+  return rows.filter(
+    (r) =>
+      (!designId || r.design_id === designId) &&
+      ((IN_FLIGHT_STATUSES as readonly string[]).includes(r.status) || r.charged.includes("tryon.success")),
+  ).length;
+}
+
+export type CapCode = "SHOPPER_DESIGN_CAP" | "SHOPPER_CAP" | "IP_CAP" | "CAMPAIGN_CAP" | "CREDIT_STOP";
+
+/** Which limit stops the next try-on, most specific first, or null when it may start. */
+export function capRefusal(spent: {
+  perDesign: number;
+  perShopper: number;
+  perIp: number;
+  perCampaign: number;
+  campaignCap: number;
+  creditsStopped: boolean;
+}): CapCode | null {
+  if (spent.perDesign >= PER_SHOPPER_PER_DESIGN) return "SHOPPER_DESIGN_CAP";
+  if (spent.perShopper >= PER_SHOPPER_PER_CAMPAIGN) return "SHOPPER_CAP";
+  if (spent.perIp >= PER_IP_PER_HOUR) return "IP_CAP";
+  if (spent.perCampaign >= spent.campaignCap) return "CAMPAIGN_CAP";
+  if (spent.creditsStopped) return "CREDIT_STOP";
+  return null;
+}
+
 export const CAP_MESSAGES = {
   SHOPPER_DESIGN_CAP: `You’ve tried this design on ${PER_SHOPPER_PER_DESIGN} times, the most we allow. You can still react and reserve it.`,
   SHOPPER_CAP: `You’ve used all ${PER_SHOPPER_PER_CAMPAIGN} of your try-ons for this campaign. You can still react and reserve.`,

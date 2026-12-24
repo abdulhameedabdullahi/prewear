@@ -5,18 +5,27 @@ import { HttpError } from "@/lib/http";
 import {
   CAP_MESSAGES,
   CREDITS_LOW_AT,
+  IN_FLIGHT_STATUSES,
   IP_WINDOW_MS,
-  PER_IP_PER_HOUR,
-  PER_SHOPPER_PER_CAMPAIGN,
-  PER_SHOPPER_PER_DESIGN,
+  capRefusal,
+  shopperSpend,
+  type SpendRow,
 } from "@/lib/tryon/caps";
 
-/** Waiting in our queue or running at Clothsy: will cost a credit unless it fails. */
-const IN_FLIGHT = ["queued", "pending"];
+const IN_FLIGHT = [...IN_FLIGHT_STATUSES];
 
 export async function creditsUsed() {
   const { data } = await adminClient().from("credit_usage").select("used").single<{ used: number }>();
   return data?.used ?? 0;
+}
+
+/** Credits charged for back views (each a real try-on), for the admin page. */
+export async function backViewCredits() {
+  const { count: n } = await adminClient()
+    .from("credit_ledger")
+    .select("id, tryons!inner(side)", { count: "exact", head: true })
+    .eq("tryons.side", "back");
+  return n ?? 0;
 }
 
 async function inFlightCount() {
@@ -38,29 +47,22 @@ const count = async (q: PromiseLike<{ count: number | null; error: unknown }>) =
 };
 
 /**
- * Try-ons that cost (or will cost) credits: in flight now, or charged in the ledger. Deleting a
- * photo marks its try-ons failed, but the credits stay spent, so counting "not failed" would let a
- * shopper reset the caps by replacing their photo. Mock try-ons are never charged. For a
- * shopper, a suspect result (charged, but our checks hid it) doesn't count.
+ * A shopper's try-ons, front and back, with what the ledger charged for each: counted by
+ * shopperSpend (lib/tryon/caps.ts), where the rules are tested.
  */
-async function shopperSpent(shopperId: string, designId?: string) {
-  const db = adminClient();
-  let running = db
+async function shopperRows(shopperId: string): Promise<SpendRow[]> {
+  const { data, error } = await adminClient()
     .from("tryons")
-    .select("id, photos!inner(shopper_id)", { count: "exact", head: true })
-    .eq("photos.shopper_id", shopperId)
-    .in("status", IN_FLIGHT);
-  let charged = db
-    .from("credit_ledger")
-    .select("id, tryons!inner(design_id, photos!inner(shopper_id))", { count: "exact", head: true })
-    .eq("tryons.photos.shopper_id", shopperId)
-    .eq("reason", "tryon.success");
-  if (designId) {
-    running = running.eq("design_id", designId);
-    charged = charged.eq("tryons.design_id", designId);
-  }
-  const [a, b] = await Promise.all([count(running), count(charged)]);
-  return a + b;
+    .select("design_id, side, status, credit_ledger(reason), photos!inner(shopper_id)")
+    .eq("photos.shopper_id", shopperId);
+  if (error) throw error;
+  type Row = { design_id: string; side: "front" | "back"; status: string; credit_ledger: { reason: string }[] | null };
+  return ((data ?? []) as unknown as Row[]).map((r) => ({
+    design_id: r.design_id,
+    side: r.side,
+    status: r.status,
+    charged: (r.credit_ledger ?? []).map((l) => l.reason),
+  }));
 }
 
 async function campaignSpent(campaignId: string) {
@@ -111,18 +113,19 @@ export async function assertCanSpend(opts: {
 }) {
   // Every count at once (each is a round trip to the database); then checked in order, so the
   // shopper hears about the most specific limit first.
-  const [perDesign, perShopper, perIp, perCampaign, credits] = await Promise.all([
-    opts.judge ? 0 : shopperSpent(opts.shopperId, opts.designId),
-    opts.judge ? 0 : shopperSpent(opts.shopperId),
+  const [mine, perIp, perCampaign, credits] = await Promise.all([
+    opts.judge ? [] : shopperRows(opts.shopperId),
     opts.ipHash ? ipSpent(opts.ipHash) : 0,
     campaignSpent(opts.campaignId),
     creditStatus(),
   ]);
-  if (perDesign >= PER_SHOPPER_PER_DESIGN) throw new HttpError(429, CAP_MESSAGES.SHOPPER_DESIGN_CAP, "SHOPPER_DESIGN_CAP");
-  if (perShopper >= PER_SHOPPER_PER_CAMPAIGN) throw new HttpError(429, CAP_MESSAGES.SHOPPER_CAP, "SHOPPER_CAP");
-  if (perIp >= PER_IP_PER_HOUR) throw new HttpError(429, CAP_MESSAGES.IP_CAP, "IP_CAP");
-  if (perCampaign >= opts.campaignCap) throw new HttpError(429, CAP_MESSAGES.CAMPAIGN_CAP, "CAMPAIGN_CAP");
-  if (credits.stopped) {
-    throw new HttpError(503, CAP_MESSAGES.CREDIT_STOP, "CREDIT_STOP");
-  }
+  const code = capRefusal({
+    perDesign: shopperSpend(mine, opts.designId),
+    perShopper: shopperSpend(mine),
+    perIp,
+    perCampaign,
+    campaignCap: opts.campaignCap,
+    creditsStopped: credits.stopped,
+  });
+  if (code) throw new HttpError(code === "CREDIT_STOP" ? 503 : 429, CAP_MESSAGES[code], code);
 }

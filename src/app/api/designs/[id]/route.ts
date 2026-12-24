@@ -1,9 +1,8 @@
 import { designerFromRequest } from "@/lib/auth";
 import { handle, HttpError, json } from "@/lib/http";
-import { normaliseGarment, readUpload } from "@/lib/images";
 import { adminClient, BUCKETS } from "@/lib/supabase/admin";
 import { allowSuggestions, parseDesignForm } from "@/lib/design-form";
-import { checkFile, checkGarmentPhoto } from "@/lib/tryon/checks";
+import { storeBackGarment, storeGarment } from "@/lib/garment";
 import { ownDesign } from "@/lib/design-actions";
 import { storeColourDetails, storeFabric } from "@/lib/fabric";
 import { detailsFor } from "@/lib/colourways";
@@ -46,11 +45,24 @@ export const PATCH = handle(async (req: Request, ctx: RouteContext<"/api/designs
   const upload = form.get("garment");
   if (upload instanceof File && upload.size > 0) {
     const stored = await storeGarment(supabase, user.id, design.campaign_id, upload);
-    warnings = stored.warnings;
+    warnings = [...stored.warnings];
     update.garment_image_path = stored.path;
     // A new photo gets a fresh chance at Clothsy.
     update.tryon_blocked_reason = null;
     update.clothsy_image_id = null;
+  }
+
+  // Optional back of the garment: a new one replaces the old; "removeBack" takes it away (the
+  // back view then disappears for this design).
+  const oldBack = (design as { back_image_path?: string | null }).back_image_path ?? null;
+  const back = await storeBackGarment(supabase, user.id, design.campaign_id, form.get("back"));
+  if (back) {
+    warnings.push(...back.warnings);
+    update.back_image_path = back.path;
+    update.clothsy_back_image_id = null;
+  } else if (form.get("removeBack") === "1") {
+    update.back_image_path = null;
+    update.clothsy_back_image_id = null;
   }
 
   // Each colourway's colour and optional real photo.
@@ -70,7 +82,12 @@ export const PATCH = handle(async (req: Request, ctx: RouteContext<"/api/designs
   if (error) throw error;
   // The replaced photos are no longer used by anything (a v2 copy has its own).
   const old = design.garment_image_path as string | null;
-  const unused = [update.garment_image_path && old, "fabric_image_path" in update && oldFabric, ...colours.unused].filter(
+  const unused = [
+    update.garment_image_path && old,
+    "fabric_image_path" in update && oldFabric,
+    "back_image_path" in update && oldBack,
+    ...colours.unused,
+  ].filter(
     (p): p is string => typeof p === "string",
   );
   if (unused.length) await adminClient().storage.from(BUCKETS.garments).remove(unused);
@@ -78,20 +95,6 @@ export const PATCH = handle(async (req: Request, ctx: RouteContext<"/api/designs
 });
 
 type Supabase = Awaited<ReturnType<typeof designerFromRequest>>["supabase"];
-
-/** Check and store a new garment photo; a blocking problem refuses it before it's stored. */
-async function storeGarment(supabase: Supabase, userId: string, campaignId: string, upload: File) {
-  const garment = await normaliseGarment(await readUpload(upload));
-  const file = await checkFile(garment, "garment");
-  const framing = file.ok ? await checkGarmentPhoto(garment) : null;
-  const failures = [...file.failures, ...(framing?.failures ?? [])];
-  const stop = failures.find((x) => x.severity === "block");
-  if (stop) throw new HttpError(422, stop.message, stop.code);
-  const path = `${userId}/${campaignId}/${crypto.randomUUID()}.jpg`;
-  const up = await supabase.storage.from(BUCKETS.garments).upload(path, garment, { contentType: "image/jpeg" });
-  if (up.error) throw up.error;
-  return { path, warnings: failures.map((x) => x.message) };
-}
 
 async function replaceGarment(
   supabase: Supabase,

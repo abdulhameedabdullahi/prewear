@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { isAdmin, requireDesigner } from "@/lib/auth";
 import { adminClient, BUCKETS, SIGNED_URL_TTL } from "@/lib/supabase/admin";
-import { creditsUsed } from "@/lib/tryon/credit-guard";
+import { backViewCredits, creditsUsed } from "@/lib/tryon/credit-guard";
 import { env } from "@/lib/env";
 import { activeProviderName, isMockJob, providerNamed } from "@/lib/tryon/provider";
 import type { TryonChecks } from "@/lib/tryon/pipeline";
@@ -50,7 +50,7 @@ async function AdminStats() {
 
   const db = adminClient();
   const active = activeProviderName();
-  const [used, remaining, { data: recent }, { data: timed }, { data: judges }, { count: judgeTryons }] = await Promise.all([
+  const [used, remaining, { data: recent }, { data: timed }, { data: judges }, { count: judgeTryons }, backCredits, { count: backViews }] = await Promise.all([
     creditsUsed(),
     // Clothsy's balance whenever a key is set, even while the mock is active.
     env().CLOTHSY_API_KEY ? providerNamed("clothsy").credits!().catch(() => null) : Promise.resolve(null),
@@ -76,6 +76,9 @@ async function AdminStats() {
       .order("judge_at", { ascending: false })
       .limit(20),
     db.from("tryons").select("id", { count: "exact", head: true }).eq("judge", true),
+    // Back views: each a real try-on, counted in "Credits used" too, and shown apart here.
+    backViewCredits(),
+    db.from("tryons").select("id", { count: "exact", head: true }).eq("side", "back").neq("status", "failed"),
   ]);
   const stages = latencySummary(((timed ?? []) as { timings: Timings }[]).map((t) => t.timings));
   const secs = (ms: number | null) => (ms == null ? "–" : ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
@@ -99,6 +102,7 @@ async function AdminStats() {
           value={`${used} / ${env().CREDIT_HARD_STOP}`}
         />
         <Stat label="Clothsy credits left" value={remaining == null ? "–" : String(remaining)} />
+        <Stat label="Credits used for back views" value={`${backCredits} (${backViews ?? 0} back views made)`} />
         <Stat label="Latency p50" value={p50 ? `${(p50 / 1000).toFixed(1)} s` : "–"} />
         <Stat label="Latency p90" value={p90 ? `${(p90 / 1000).toFixed(1)} s` : "–"} />
       </div>

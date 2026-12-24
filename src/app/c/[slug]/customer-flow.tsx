@@ -29,6 +29,7 @@ import { Alert, Loader } from "@/components/pw/brand";
 import { BottomSheet, FittingRoom, TryOnReveal, type RoomItem } from "@/components/pw/try-on";
 import { ShareLook } from "./share-look";
 import { ColourPreview, useRecolour, type ChosenColour, type PreviewColour, type Swatch } from "./colour-preview";
+import { BackView } from "./back-view";
 import { preloadColourModel } from "@/lib/client/segment";
 import {
   CalendarIcon,
@@ -65,6 +66,8 @@ export type PublicDesign = {
   garmentUrl: string | null;
   /** The designer's close-up of the real fabric, if they added one. */
   fabricUrl: string | null;
+  /** The designer's photo of the back of the garment; null: no back view for this design. */
+  backGarmentUrl: string | null;
 };
 
 export type SampleModel = { id: string; name: string; url: string };
@@ -163,7 +166,9 @@ export function CustomerFlow(allProps: Props) {
   const shown = (filter: AudienceFilter) => (showFilter ? filterDesigns(allProps.designs, filter) : allProps.designs);
   const props = { ...allProps, designs: seededOrder(shown(audience), seed) };
   const [step, setStep] = useState<Step>("intro");
+  // Keyed by design id; a back view by `${designId}:back`.
   const [tryons, setTryons] = useState<Record<string, TryOnState>>({});
+  const [hasBackPhoto, setHasBackPhoto] = useState(false);
   const [credits, setCredits] = useState<{ low: boolean; stopped: boolean }>({ low: false, stopped: false });
   const [judge, setJudge] = useState<"off" | "on" | "refused">("off");
   // The size the shopper says they usually wear (optional; never guessed from the photo).
@@ -197,6 +202,19 @@ export function CustomerFlow(allProps: Props) {
       if (body.judge) setJudge("on");
       if (body.usualSize) setUsualSize(body.usualSize);
       if (body.consented) sendJudgeCode();
+      // Back views already made (or on their way) come back after a reload; none is started here.
+      if (body.hasBackPhoto) setHasBackPhoto(true);
+      if (body.backTryons?.length) {
+        setTryons((prev) => ({
+          ...prev,
+          ...Object.fromEntries(
+            (body.backTryons as { designId: string; tryonId: string; status: TryOnState["status"] }[]).map((t) => [
+              `${t.designId}:back`,
+              { tryonId: t.tryonId, status: t.status },
+            ]),
+          ),
+        }));
+      }
       if (body.hasPhoto) startTryons();
       else if (body.consented) setStep(body.beforeDone ? "photo" : "before");
     });
@@ -324,8 +342,12 @@ export function CustomerFlow(allProps: Props) {
           tryons={tryons}
           setTryons={setTryons}
           usualSize={usualSize}
+          hasBackPhoto={hasBackPhoto}
+          onBackPhoto={() => setHasBackPhoto(true)}
           onReplacePhoto={() => {
+            // Every photo, front and back, and every preview were deleted.
             setTryons({});
+            setHasBackPhoto(false);
             setStep("photo");
           }}
         />
@@ -754,11 +776,15 @@ function Gallery({
   consent,
   onReplacePhoto,
   usualSize,
+  hasBackPhoto,
+  onBackPhoto,
 }: Props & {
   tryons: Record<string, TryOnState>;
   setTryons: React.Dispatch<React.SetStateAction<Record<string, TryOnState>>>;
   onReplacePhoto: () => void;
   usualSize: string | null;
+  hasBackPhoto: boolean;
+  onBackPhoto: () => void;
 }) {
   const [rawIndex, setIndex] = useState(0);
   // The "Show me" filter can shorten the list while a later design is open.
@@ -824,6 +850,11 @@ function Gallery({
           depositPct={depositPct}
           design={design}
           tryon={tryons[design.id]}
+          backTryon={tryons[`${design.id}:back`]}
+          onBackStarted={(t) => setTryons((prev) => ({ ...prev, [`${design.id}:back`]: t }))}
+          hasBackPhoto={hasBackPhoto}
+          onBackPhoto={onBackPhoto}
+          consent={consent}
           position={index + 1}
           total={designs.length}
           roomItems={roomItems}
@@ -929,7 +960,17 @@ function DesignCard({
   onOpen,
   onPrev,
   onNext,
+  backTryon,
+  onBackStarted,
+  hasBackPhoto,
+  onBackPhoto,
+  consent,
 }: {
+  backTryon: TryOnState | undefined;
+  onBackStarted: (t: TryOnState) => void;
+  hasBackPhoto: boolean;
+  onBackPhoto: () => void;
+  consent: Props["consent"];
   slug: string;
   brand: string;
   depositPct: number;
@@ -1119,6 +1160,25 @@ function DesignCard({
             onChoose={choose}
             front={front}
           />
+          {/* A real back view, on designs with a back photo: one more try-on, only when asked. */}
+          {design.backGarmentUrl && (
+            <BackView
+              slug={slug}
+              designId={design.id}
+              designTitle={design.title}
+              backGarmentUrl={design.backGarmentUrl}
+              frontUrl={shownUrl!}
+              frontColour={shownColour}
+              frontMock={!!tryon.mock}
+              previewHex={preview?.hex ?? null}
+              previewName={preview?.name ?? null}
+              backTryon={backTryon}
+              hasBackPhoto={hasBackPhoto}
+              consent={consent}
+              onStarted={onBackStarted}
+              onBackPhoto={onBackPhoto}
+            />
+          )}
           {/* A colour preview is shared with both labels: the card builder adds them. */}
           <ShareLook
             slug={slug}
@@ -1233,8 +1293,8 @@ function DesignCard({
                   </button>
                 ))}
                 {chosen?.suggested && (
-                  <button type="button" className="pw-chip gap-2!" aria-pressed={colour === SUGGESTED} onClick={() => setColour(SUGGESTED)}>
-                    <span aria-hidden="true" className="size-4 rounded-full border border-line-strong" style={{ background: chosen.hex }} />
+                  <button type="button" className="pw-chip inline-flex! items-center gap-2!" aria-pressed={colour === SUGGESTED} onClick={() => setColour(SUGGESTED)}>
+                    <span aria-hidden="true" className="inline-block size-4 shrink-0 rounded-full border border-line-strong" style={{ background: chosen.hex }} />
                     {chosen.name} (your suggestion)
                   </button>
                 )}

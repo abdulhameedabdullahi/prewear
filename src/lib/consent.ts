@@ -1,4 +1,5 @@
-export const CONSENT_TEXT_VERSION = "2026-12-18.v1";
+/** v2 (back view): the text now covers a photo of your back as well as your front. */
+export const CONSENT_TEXT_VERSION = "2026-12-28.v2";
 
 /**
  * Consent version the seed script stores for the demo's sample models (signed model releases).
@@ -16,10 +17,10 @@ export function deletionDate(closesAt: string | Date, retentionDays: number) {
 /** Plain-language consent copy. Bump CONSENT_TEXT_VERSION whenever this changes. */
 export function consentPoints(brand: string, deleteOn: string) {
   return [
-    `Your photo is used only to show you ${brand}'s new designs on you. Nothing else.`,
-    "It is sent to Clothsy AI, our try-on partner, to make the preview.",
+    `Your photos (your front, and your back if you ask for a back view) are used only to show you ${brand}'s new designs on you. Nothing else.`,
+    "They are sent to Clothsy AI, our try-on partner, to make the previews.",
     "The pictures you see are AI-generated previews. They show the style, not the exact fit or fabric.",
-    `${brand} never sees your photo. They only see your reactions and, if you pay a deposit, your order.`,
-    `Your photo and previews are deleted automatically on ${deleteOn}. You can delete them sooner at any time.`,
+    `${brand} never sees your photos. They only see your reactions and, if you pay a deposit, your order.`,
+    `Your photos and previews are deleted automatically on ${deleteOn}. You can delete them sooner at any time.`,
   ];
 }

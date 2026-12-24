@@ -68,6 +68,15 @@ export const POST = handle(async (_req: Request, ctx: RouteContext<"/api/designs
     if (error) throw error;
   }
 
+  // And its own back photo, if the design has one.
+  let backPath: string | null = null;
+  const fromBack = (design as { back_image_path?: string | null }).back_image_path ?? null;
+  if (fromBack) {
+    backPath = `${user.id}/${v2.id}/${crypto.randomUUID()}.jpg`;
+    const { error } = await adminClient().storage.from(BUCKETS.garments).copy(fromBack, backPath);
+    if (error) backPath = null;
+  }
+
   // Colourway photos are copied too, for the same reason.
   const colourDetails = await Promise.all(
     detailsFor((design.colourways as string[] | undefined) ?? [], design.colour_details).map(async (c) => {
@@ -86,6 +95,7 @@ export const POST = handle(async (_req: Request, ctx: RouteContext<"/api/designs
     price_ngn: design.price_ngn,
     audience: design.audience,
     garment_image_path: garmentPath,
+    back_image_path: backPath,
     colourways: design.colourways,
     colour_details: colourDetails,
     patterned: design.patterned,

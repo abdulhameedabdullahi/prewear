@@ -52,6 +52,8 @@ export type Design = {
   tryon_blocked_reason: string | null;
   /** Optional close-up of the real fabric, shown beside each try-on. */
   fabric_image_path: string | null;
+  /** Optional photo of the back of the garment: shoppers can then see a real back view. */
+  back_image_path: string | null;
 };
 
 /** Public lookup by slug for customer routes. Only live (or closed, read-only) campaigns. */

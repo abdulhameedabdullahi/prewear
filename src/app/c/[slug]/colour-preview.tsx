@@ -128,12 +128,12 @@ export function ColourPreview({
           <button
             key={s.name}
             type="button"
-            className="pw-chip min-h-11! gap-2!"
+            className="pw-chip min-h-11! inline-flex! items-center gap-2!"
             aria-pressed={same(current, { name: s.name, hex: s.hex, suggested: false })}
             disabled={busy}
             onClick={() => show({ name: s.name, hex: s.hex, suggested: false })}
           >
-            <span aria-hidden="true" className="size-4 rounded-full border border-line-strong" style={{ background: s.hex }} />
+            <span aria-hidden="true" className="inline-block size-4 shrink-0 rounded-full border border-line-strong" style={{ background: s.hex }} />
             {s.name}
             {i === 0 && <span className="text-muted"> (as tried on)</span>}
           </button>
@@ -141,19 +141,19 @@ export function ColourPreview({
         {suggestion && (
           <button
             type="button"
-            className="pw-chip min-h-11! gap-2!"
+            className="pw-chip min-h-11! inline-flex! items-center gap-2!"
             aria-pressed={same(current, { name: "", hex: suggestion, suggested: true })}
             disabled={busy}
             onClick={() => show({ name: suggestedName(suggestion), hex: suggestion, suggested: true })}
           >
-            <span aria-hidden="true" className="size-4 rounded-full border border-line-strong" style={{ background: suggestion }} />
+            <span aria-hidden="true" className="inline-block size-4 shrink-0 rounded-full border border-line-strong" style={{ background: suggestion }} />
             {suggestedName(suggestion)}
           </button>
         )}
         {allowSuggestions && (
           <button
             type="button"
-            className="pw-chip min-h-11! gap-2!"
+            className="pw-chip min-h-11! inline-flex! items-center gap-2!"
             aria-expanded={pickerOpen}
             aria-controls={`picker-${designId}`}
             disabled={preparing}
@@ -161,7 +161,7 @@ export function ColourPreview({
           >
             <span
               aria-hidden="true"
-              className="size-4 rounded-full border border-line-strong"
+              className="inline-block size-4 shrink-0 rounded-full border border-line-strong"
               style={{ background: "conic-gradient(#e33, #ec3, #3c5, #3be, #35e, #c3c, #e33)" }}
             />
             Suggest a colour

@@ -1,6 +1,6 @@
 "use client";
 
-import { evaluateShopperPoses, resultHasPerson, type Landmark, type PoseCode } from "@/lib/tryon/pose-rules";
+import { evaluateShopperPoses, resultHasPerson, type Landmark, type PhotoSide, type PoseCode } from "@/lib/tryon/pose-rules";
 
 /**
  * MediaPipe Tasks Vision pose landmarker, in the browser, loaded from jsDelivr at a pinned version.
@@ -85,15 +85,15 @@ export type PhotoPoseResult =
   | { status: "retake"; code: PoseCode; message: string }
   | { status: "unavailable" };
 
-/** Before upload: exactly one person, shoulders and hips visible. */
-export async function poseCheckPhoto(photo: Blob, waitMs = 12_000): Promise<PhotoPoseResult> {
+/** Before upload: exactly one person, shoulders and hips visible (from behind, for a back photo). */
+export async function poseCheckPhoto(photo: Blob, waitMs = 12_000, side: PhotoSide = "front"): Promise<PhotoPoseResult> {
   const lm = await landmarker(waitMs);
   if (!lm) return { status: "unavailable" };
   try {
     const bitmap = await createImageBitmap(photo);
     const canvas = shrink(bitmap);
     bitmap.close();
-    const verdict = evaluateShopperPoses(lm.detect(canvas).landmarks);
+    const verdict = evaluateShopperPoses(lm.detect(canvas).landmarks, side);
     if (!verdict.ok) return { status: "retake", code: verdict.code, message: verdict.message };
     return { status: "ok", landmarks: compact(lm.detect(canvas).landmarks[0]) };
   } catch {
