@@ -1,13 +1,18 @@
-import "server-only";
-import { adminClient } from "@/lib/supabase/admin";
-import type { Design } from "@/lib/campaigns";
+// Pure report logic: no database, no server-only imports, so it is unit-tested and shared with
+// the dashboard. The data comes from report-data.ts.
+import type { Verdict } from "./verdict.ts";
+
+export type BeforeChoice = "yes" | "maybe" | "no";
+export type AfterChoice = "buy" | "maybe" | "no";
+export type DesignStatus = "active" | "producing" | "cancelled";
 
 export type DesignStats = {
   id: string;
   title: string;
-  status: Design["status"];
+  status: DesignStatus;
   priceNgn: number;
   threshold: number;
+  /** Distinct shoppers with a finished try-on of this design. */
   tryons: number;
   buy: number;
   maybe: number;
@@ -18,6 +23,8 @@ export type DesignStats = {
   topColour: string | null;
   customCount: number;
   score: number;
+  effect: TryonEffect;
+  verdict: Verdict;
 };
 
 export type Report = {
@@ -25,79 +32,52 @@ export type Report = {
   shoppers: number;
   designs: DesignStats[];
   recommendation: string;
+  /** Every number on a demo campaign comes from seeded sample shoppers. */
+  sample: boolean;
+  campaign: { title: string; brand: string; status: "draft" | "live" | "closed"; closesAt: string };
 };
 
-const top = (values: (string | null)[]) => {
-  const counts = new Map<string, number>();
-  for (const v of values) if (v) counts.set(v, (counts.get(v) ?? 0) + 1);
-  return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+/** Below this many shoppers with both answers, the try-on effect shows raw counts only. */
+export const MIN_EFFECT_ANSWERS = 5;
+
+export type TryonEffect = {
+  /** Shoppers who answered both before (sample photo) and after (their try-on). */
+  n: number;
+  buyBefore: number;
+  buyAfter: number;
+  /** No or Maybe from the sample photo, then "I'd buy this" after the try-on. */
+  movedUp: number;
+  /** Yes from the sample photo, then Maybe or Not for me after the try-on. */
+  movedDown: number;
+  enough: boolean;
+  summary: string;
 };
 
-/** Deposits are the main signal; reactions are secondary (PRD: Risks). */
-const scoreOf = (s: Pick<DesignStats, "deposits" | "buy" | "maybe">) => s.deposits * 10 + s.buy * 2 + s.maybe * 0.5;
+const shoppers = (n: number) => `${n} shopper${n === 1 ? "" : "s"}`;
+const pct = (part: number, whole: number) => `${Math.round((part / whole) * 100)}%`;
 
-export async function buildReport(campaignId: string): Promise<Report> {
-  const db = adminClient();
-  const [{ data: designs }, { count: linkOpens }, { count: shoppers }] = await Promise.all([
-    db.from("designs").select("*").eq("campaign_id", campaignId).order("position"),
-    db.from("link_opens").select("id", { count: "exact", head: true }).eq("campaign_id", campaignId),
-    db.from("shoppers").select("id", { count: "exact", head: true }).eq("campaign_id", campaignId),
-  ]);
-  const list = (designs ?? []) as Design[];
-  const ids = list.map((d) => d.id);
+/** "Sample vs. you": did seeing themselves in it change shoppers' minds? */
+export function tryonEffect(answers: { before: BeforeChoice | null; after: AfterChoice | null }[]): TryonEffect {
+  const both = answers.filter((a) => a.before && a.after);
+  const n = both.length;
+  const buyBefore = both.filter((a) => a.before === "yes").length;
+  const buyAfter = both.filter((a) => a.after === "buy").length;
+  const movedUp = both.filter((a) => a.before !== "yes" && a.after === "buy").length;
+  const movedDown = both.filter((a) => a.before === "yes" && a.after !== "buy").length;
+  const enough = n >= MIN_EFFECT_ANSWERS;
 
-  const [{ data: tryons }, { data: reactions }, { data: preorders }] = await Promise.all([
-    db.from("tryons").select("design_id").in("design_id", ids).eq("status", "done"),
-    db.from("reactions").select("design_id, choice").in("design_id", ids),
-    db.from("preorders").select("design_id, amount_ngn, colour, size, measurements").in("design_id", ids).eq("status", "paid"),
-  ]);
-
-  type R = { design_id: string; choice: "buy" | "maybe" | "no" };
-  type P = { design_id: string; amount_ngn: number; colour: string | null; size: string | null; measurements: unknown };
-
-  const stats: DesignStats[] = list.map((d) => {
-    const rs = ((reactions ?? []) as R[]).filter((r) => r.design_id === d.id);
-    const ps = ((preorders ?? []) as P[]).filter((p) => p.design_id === d.id);
-    const s = {
-      id: d.id,
-      title: d.title,
-      status: d.status,
-      priceNgn: d.price_ngn,
-      threshold: d.threshold,
-      tryons: ((tryons ?? []) as { design_id: string }[]).filter((t) => t.design_id === d.id).length,
-      buy: rs.filter((r) => r.choice === "buy").length,
-      maybe: rs.filter((r) => r.choice === "maybe").length,
-      no: rs.filter((r) => r.choice === "no").length,
-      deposits: ps.length,
-      committedNgn: ps.reduce((sum, p) => sum + p.amount_ngn, 0),
-      topSize: top(ps.map((p) => p.size)),
-      topColour: top(ps.map((p) => p.colour)),
-      customCount: ps.filter((p) => p.measurements).length,
-      score: 0,
-    };
-    s.score = scoreOf(s);
-    return s;
-  });
-
-  stats.sort((a, b) => b.score - a.score);
-  return { linkOpens: linkOpens ?? 0, shoppers: shoppers ?? 0, designs: stats, recommendation: recommend(stats) };
-}
-
-/** F16: one plain sentence, e.g. "Make Ankara wrap dress first: 14 deposits, mostly M in emerald." */
-export function recommend(ranked: DesignStats[]): string {
-  const active = ranked.filter((d) => d.status !== "cancelled");
-  const best = active[0];
-  if (!best || best.score === 0) return "Not enough signal yet. Share the link again on WhatsApp to get more try-ons.";
-
-  const detail: string[] = [];
-  if (best.deposits > 0) {
-    const mostly = [best.topSize, best.topColour && `in ${best.topColour}`].filter(Boolean).join(" ");
-    detail.push(`${best.deposits} deposit${best.deposits === 1 ? "" : "s"}${mostly ? `, mostly ${mostly}` : ""}`);
+  let summary: string;
+  if (n === 0) {
+    summary = "No shopper has answered both before and after the try-on yet.";
+  } else if (!enough) {
+    summary =
+      `Too few answers to judge yet: ${shoppers(n)} answered both. ` +
+      `Would buy: ${buyBefore} from the sample photo, ${buyAfter} after the try-on. ` +
+      `${movedUp} moved up, ${movedDown} moved down.`;
   } else {
-    detail.push(`${best.buy} "I'd buy this" but no deposits yet`);
+    summary =
+      `After seeing themselves in it, ${movedUp} of ${n} shoppers moved up to “I’d buy this”; ${movedDown} moved down. ` +
+      `Would buy: ${pct(buyBefore, n)} from the sample photo, ${pct(buyAfter, n)} after the try-on.`;
   }
-  const verdict = best.deposits >= best.threshold ? "Make" : "Lead with";
-  let sentence = `${verdict} ${best.title} first: ${detail.join("")}.`;
-  if (best.deposits < best.threshold) sentence += ` It needs ${best.threshold - best.deposits} more to reach your threshold.`;
-  return sentence;
+  return { n, buyBefore, buyAfter, movedUp, movedDown, enough, summary };
 }

@@ -1,6 +1,6 @@
 import { designerFromRequest } from "@/lib/auth";
 import { handle, HttpError, json } from "@/lib/http";
-import { buildReport } from "@/lib/report";
+import { buildReport } from "@/lib/report-data";
 
 /** F15 + F16: dashboard counts and the recommendation. Polled by the dashboard. */
 export const GET = handle(async (_req: Request, ctx: RouteContext<"/api/campaigns/[id]/report">) => {

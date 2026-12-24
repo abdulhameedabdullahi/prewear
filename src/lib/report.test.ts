@@ -1,0 +1,59 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { MIN_EFFECT_ANSWERS, tryonEffect, type AfterChoice, type BeforeChoice } from "./report.ts";
+
+const a = (before: BeforeChoice | null, after: AfterChoice | null) => ({ before, after });
+const times = <T>(n: number, x: T) => Array.from({ length: n }, () => x);
+
+describe("tryonEffect", () => {
+  it("counts only shoppers who answered both before and after", () => {
+    const r = tryonEffect([a("yes", "buy"), a(null, "buy"), a("no", null), a(null, null)]);
+    assert.equal(r.n, 1);
+  });
+
+  it("counts moves up (No/Maybe → Buy) and down (Yes → Maybe/No)", () => {
+    const r = tryonEffect([
+      a("no", "buy"),
+      a("maybe", "buy"),
+      a("yes", "maybe"),
+      a("yes", "no"),
+      a("yes", "buy"), // stayed at buy
+      a("no", "maybe"), // moved, but not to buy
+      a("maybe", "no"),
+    ]);
+    assert.deepEqual(
+      { n: r.n, buyBefore: r.buyBefore, buyAfter: r.buyAfter, up: r.movedUp, down: r.movedDown },
+      { n: 7, buyBefore: 3, buyAfter: 3, up: 2, down: 2 },
+    );
+  });
+
+  it("says when nobody has answered both", () => {
+    const r = tryonEffect([a("yes", null)]);
+    assert.equal(r.enough, false);
+    assert.equal(r.summary, "No shopper has answered both before and after the try-on yet.");
+  });
+
+  it(`below ${MIN_EFFECT_ANSWERS} answers: raw counts, "too few", no percentages`, () => {
+    const r = tryonEffect([a("no", "buy"), a("maybe", "buy"), a("yes", "no"), a("no", "no")]);
+    assert.equal(r.enough, false);
+    assert.equal(
+      r.summary,
+      "Too few answers to judge yet: 4 shoppers answered both. Would buy: 1 from the sample photo, 2 after the try-on. 2 moved up, 1 moved down.",
+    );
+    assert.doesNotMatch(r.summary, /%/);
+  });
+
+  it(`at ${MIN_EFFECT_ANSWERS} answers: the full sentence with percentages`, () => {
+    const r = tryonEffect([...times(3, a("no", "buy")), a("yes", "buy"), a("yes", "no")]);
+    assert.equal(r.enough, true);
+    assert.equal(
+      r.summary,
+      "After seeing themselves in it, 3 of 5 shoppers moved up to “I’d buy this”; 1 moved down. Would buy: 40% from the sample photo, 80% after the try-on.",
+    );
+  });
+
+  it("matches the spec's example", () => {
+    const r = tryonEffect([...times(7, a("maybe", "buy")), a("yes", "no"), ...times(10, a("no", "no"))]);
+    assert.match(r.summary, /^After seeing themselves in it, 7 of 18 shoppers moved up to “I’d buy this”; 1 moved down\./);
+  });
+});
