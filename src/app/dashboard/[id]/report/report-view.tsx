@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { formatNaira, formatNairaShort } from "@/lib/format";
+import { formatDate, formatNaira, formatNairaShort } from "@/lib/format";
 import { productionWhatsappLink, type DesignStats, type Report } from "@/lib/report";
 import { verdictHeadline, type VerdictKind } from "@/lib/verdict";
 import type { Depositor } from "@/app/api/designs/[id]/deposits/route";
@@ -85,6 +85,12 @@ export function ReportView({ campaignId }: { campaignId: string }) {
             This is the demo campaign. Its shoppers, answers and deposits are seeded examples, not real people. Every number
             marked “Sample data” comes from them.
           </p>
+          {report.verdictsAsOf && (
+            <p>
+              The demo stays open for visitors, so its verdicts are judged as they’d stand on its closing day,{" "}
+              {formatDate(report.verdictsAsOf)}. That’s when “Drop” can apply.
+            </p>
+          )}
         </Alert>
       )}
       {error && (
@@ -495,7 +501,7 @@ function ConfirmDialog({
       points = [
         d.deposits ? (
           <>
-            Refunds all {deps}, <strong>{formatNaira(d.committedNgn)}</strong> in total, through Paystack (test mode).
+            Refunds {d.deposits === 1 ? "the 1 deposit" : `all ${deps}`}, <strong>{formatNaira(d.committedNgn)}</strong> in total, through Paystack (test mode).
             {report.sample && " These are sample deposits, so no money moves."}
           </>
         ) : (

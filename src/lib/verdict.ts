@@ -107,11 +107,10 @@ export function verdictFor(d: VerdictInput, campaign: CampaignTiming, now = new 
     d.deposits < DROP_MAX_DEPOSIT_SHARE * d.threshold &&
     d.buy < DROP_MAX_BUY_SHARE * d.tryons
   ) {
-    const when = campaign.status === "closed" ? "The campaign closed" : "The campaign closes within a day";
-    return verdict(
-      "drop",
-      `${when} with ${d.deposits} of ${d.threshold} deposits, and only ${d.buy} of ${d.tryons} shoppers (${percent(d.buy, d.tryons)}) would buy.`,
-    );
+    const facts = `${d.deposits} of ${d.threshold} deposits, and only ${d.buy} of ${d.tryons} shoppers (${percent(d.buy, d.tryons)}) would buy.`;
+    if (campaign.status === "closed") return verdict("drop", `The campaign closed with ${facts}`);
+    if (now.getTime() >= new Date(campaign.closesAt).getTime()) return verdict("drop", `At closing it has ${facts}`);
+    return verdict("drop", `The campaign closes within a day with ${facts}`);
   }
 
   const need = d.threshold - d.deposits;

@@ -34,6 +34,8 @@ export async function buildReport(campaignId: string): Promise<Report> {
   type R = { design_id: string; choice: AfterChoice | null; before_choice: BeforeChoice | null };
   type P = { design_id: string; amount_ngn: number; colour: string | null; size: string | null; measurements: unknown };
   const timing = { status: campaign!.status, closesAt: campaign!.closes_at };
+  // Demo only: judge as on closing day (see Report.verdictsAsOf). Real campaigns: now.
+  const asOf = campaign!.is_demo && campaign!.status !== "closed" ? new Date(campaign!.closes_at) : null;
 
   const stats: DesignStats[] = list.map((d) => {
     const rs = ((reactions ?? []) as R[]).filter((r) => r.design_id === d.id);
@@ -58,7 +60,7 @@ export async function buildReport(campaignId: string): Promise<Report> {
       score: 0,
       effect: tryonEffect(rs.map((r) => ({ before: r.before_choice, after: r.choice }))),
     };
-    return { ...s, score: scoreOf(s), verdict: verdictFor(s, timing) };
+    return { ...s, score: scoreOf(s), verdict: verdictFor(s, timing, asOf ?? new Date()) };
   });
 
   stats.sort((a, b) => b.score - a.score);
@@ -68,6 +70,7 @@ export async function buildReport(campaignId: string): Promise<Report> {
     designs: stats,
     recommendation: recommend(stats),
     sample: campaign!.is_demo,
+    verdictsAsOf: asOf?.toISOString() ?? null,
     campaign: { title: campaign!.title, brand: campaign!.brand_name, status: campaign!.status, closesAt: campaign!.closes_at },
   };
 }

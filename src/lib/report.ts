@@ -34,6 +34,11 @@ export type Report = {
   recommendation: string;
   /** Every number on a demo campaign comes from seeded sample shoppers. */
   sample: boolean;
+  /**
+   * When the verdicts are judged as of, if not now. The demo campaign stays open for visitors, so
+   * its verdicts are shown as they'd stand on its closing day, when DROP applies (and it says so).
+   */
+  verdictsAsOf: string | null;
   campaign: { title: string; brand: string; status: "draft" | "live" | "closed"; closesAt: string };
 };
 

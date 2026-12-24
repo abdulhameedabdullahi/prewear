@@ -103,6 +103,11 @@ describe("verdictFor", () => {
       assert.equal(r.kind, "drop");
       assert.match(r.reason, /^The campaign closes within a day/);
     });
+    it("judged as of the closing time itself (the demo's view)", () => {
+      const r = v(weak, { status: "live", closesAt: NOW });
+      assert.equal(r.kind, "drop");
+      assert.equal(r.reason, "At closing it has 2 of 10 deposits, and only 3 of 20 shoppers (15%) would buy.");
+    });
     it("not while it has longer than that to run", () => {
       const later = new Date(hoursFromNow(CLOSING_WINDOW_HOURS).getTime() + 1);
       assert.equal(v(weak, { status: "live", closesAt: later }).kind, "keep");
