@@ -19,6 +19,7 @@ export type EditableDesign = {
   min_order_pieces: number;
   break_even_pieces: number;
   money_needed_ngn: number | null;
+  fabric_image_path?: string | null;
 };
 
 export function AddDesignForm({
@@ -39,6 +40,7 @@ export function AddDesignForm({
   const [moneyNeeded, setMoneyNeeded] = useState(design?.money_needed_ngn != null ? withCommas(String(design.money_needed_ngn)) : "");
   const editing = Boolean(design);
   const [fileName, setFileName] = useState("");
+  const [fabricName, setFabricName] = useState("");
 
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -62,6 +64,7 @@ export function AddDesignForm({
       setMoneyNeeded("");
     }
     setFileName("");
+    setFabricName("");
     router.refresh();
   }
 
@@ -88,6 +91,30 @@ export function AddDesignForm({
             onChange={(e) => setFileName(e.target.files?.[0]?.name ?? "")}
           />
         </label>
+
+        <div className="pw-field">
+          <span className="pw-label">Real fabric close-up (optional)</span>
+          <p className="pw-help">
+            A photo of the actual cloth, up close. Shoppers see it beside every try-on as “Real fabric”, because the AI
+            preview shows the style, not the exact fabric.
+          </p>
+          <label className="pw-btn pw-btn--secondary cursor-pointer self-start focus-within:outline-2 focus-within:outline-focus">
+            {fabricName || (design?.fabric_image_path ? "Replace fabric photo" : "Choose fabric photo")}
+            <input
+              name="fabric"
+              type="file"
+              accept="image/jpeg,image/png"
+              className="sr-only"
+              onChange={(e) => setFabricName(e.target.files?.[0]?.name ?? "")}
+            />
+          </label>
+          {editing && design?.fabric_image_path && !fabricName && (
+            <label className="pw-check">
+              <input name="removeFabric" type="checkbox" value="1" />
+              <span>Remove the fabric photo</span>
+            </label>
+          )}
+        </div>
 
         <label className="pw-field">
           <span className="pw-label">Design name</span>

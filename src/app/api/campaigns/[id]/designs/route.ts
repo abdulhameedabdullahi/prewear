@@ -4,6 +4,7 @@ import { normaliseGarment, readUpload } from "@/lib/images";
 import { BUCKETS } from "@/lib/supabase/admin";
 import { designFields } from "@/lib/validation/schemas";
 import { checkFile, checkGarmentPhoto } from "@/lib/tryon/checks";
+import { storeFabric } from "@/lib/fabric";
 
 const splitList = (v: FormDataEntryValue | null) =>
   typeof v === "string"
@@ -52,6 +53,8 @@ export const POST = handle(async (req: Request, ctx: RouteContext<"/api/campaign
   const up = await supabase.storage.from(BUCKETS.garments).upload(path, garment, { contentType: "image/jpeg" });
   if (up.error) throw up.error;
 
+  const fabricPath = await storeFabric(supabase, user.id, campaignId, form.get("fabric"));
+
   const f = fields.data;
   const { data, error } = await supabase
     .from("designs")
@@ -68,6 +71,7 @@ export const POST = handle(async (req: Request, ctx: RouteContext<"/api/campaign
       min_order_pieces: f.minOrderPieces,
       break_even_pieces: f.breakEvenPieces,
       money_needed_ngn: f.moneyNeededNgn ?? null,
+      fabric_image_path: fabricPath,
     })
     .select("id")
     .single();

@@ -105,10 +105,13 @@ export function TryOnReveal({
   resultUrl,
   garmentUrl,
   designTitle,
+  fabricUrl = null,
   mock = false,
 }: {
   resultUrl: string;
   garmentUrl: string | null;
+  /** The designer's photo of the real fabric, beside the AI preview. */
+  fabricUrl?: string | null;
   designTitle: string;
   /** From the mock provider (the garment image, not a try-on): always labelled as such. */
   mock?: boolean;
@@ -145,7 +148,20 @@ export function TryOnReveal({
           )}
         </div>
       </div>
-      <p className="caption text-muted">{PREVIEW_NOTE}</p>
+      <div className="flex items-start gap-3">
+        <p className="caption flex-1 text-muted">{PREVIEW_NOTE}</p>
+        {fabricUrl && (
+          <figure className="flex w-24 shrink-0 flex-col gap-1">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={fabricUrl}
+              alt={`Real fabric of the ${designTitle}, photographed by the designer`}
+              className="aspect-square w-full rounded-md border border-line object-cover"
+            />
+            <figcaption className="caption font-semibold">Real fabric</figcaption>
+          </figure>
+        )}
+      </div>
       {garmentUrl && (
         <div className="pw-seg self-start" role="group" aria-label="Compare">
           <button type="button" aria-pressed={view === "you"} onClick={() => setView("you")}>

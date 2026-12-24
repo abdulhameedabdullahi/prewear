@@ -40,6 +40,8 @@ export type Design = {
   revision_note: string | null;
   /** GARMENT_REJECTED: Clothsy refused the photo; no try-ons until it's replaced. */
   tryon_blocked_reason: string | null;
+  /** Optional close-up of the real fabric, shown beside each try-on. */
+  fabric_image_path: string | null;
 };
 
 /** Public lookup by slug for customer routes. Only live (or closed, read-only) campaigns. */

@@ -46,6 +46,7 @@ async function Campaign({ params }: { params: PageProps<"/c/[slug]">["params"] }
       sizes: d.sizes,
       allowsCustom: d.allows_custom,
       garmentUrl: d.garment_image_path ? await signedUrl(BUCKETS.garments, d.garment_image_path) : null,
+      fabricUrl: d.fabric_image_path ? await signedUrl(BUCKETS.garments, d.fabric_image_path) : null,
     })),
   );
 

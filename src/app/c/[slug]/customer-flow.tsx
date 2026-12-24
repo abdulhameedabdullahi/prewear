@@ -42,6 +42,8 @@ export type PublicDesign = {
   sizes: string[];
   allowsCustom: boolean;
   garmentUrl: string | null;
+  /** The designer's close-up of the real fabric, if they added one. */
+  fabricUrl: string | null;
 };
 
 export type SampleModel = { id: string; name: string; url: string };
@@ -908,7 +910,13 @@ function DesignCard({
           )}
         </>
       ) : ready ? (
-        <TryOnReveal resultUrl={tryon.resultUrl!} garmentUrl={design.garmentUrl} designTitle={design.title} mock={tryon.mock} />
+        <TryOnReveal
+          resultUrl={tryon.resultUrl!}
+          garmentUrl={design.garmentUrl}
+          fabricUrl={design.fabricUrl}
+          designTitle={design.title}
+          mock={tryon.mock}
+        />
       ) : done && checking ? (
         <div className="pw-figure pw-figure--34 pw-weave flex items-center justify-center overflow-hidden rounded-lg">
           <p role="status" className="body-sm flex items-center gap-2 text-muted">
