@@ -195,10 +195,46 @@ for (const model of manifest.models) {
   }
 }
 
-// 5. Sample demand so the dashboard tells a story (fictional shoppers, no photos).
-const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
-const weights = manifest.garments.map((g) => g.demand ?? 0.3);
-for (let i = 0; i < (manifest.sampleShoppers ?? 30); i++) {
+// 5. Sample demand (fictional shoppers, no photos), written out exactly rather than drawn at
+// random, so the dashboard shows one design of each verdict: the 1st garment MAKE, the 2nd
+// CHANGE, the 3rd DROP (judged on the demo's closing day; see Report.verdictsAsOf). Each entry is
+// [before answer from the sample photo, after answer from the try-on, how many shoppers]; a null
+// before = skipped. The dashboard labels every number from these shoppers "Sample data".
+const SCENARIOS = [
+  {
+    // MAKE: 12 deposits ≥ threshold 10. Try-on effect: 9 of 29 moved up, 1 down.
+    deposits: 12,
+    answers: [
+      ["yes", "buy", 6], ["maybe", "buy", 6], ["no", "buy", 3], [null, "buy", 1],
+      ["maybe", "maybe", 5], ["yes", "maybe", 1], [null, "maybe", 2],
+      ["no", "no", 8], [null, "no", 2],
+    ],
+  },
+  {
+    // CHANGE: 13 maybes, only 4 buys and 3 deposits. Try-on effect: 2 up, 4 down.
+    deposits: 3,
+    answers: [
+      ["yes", "buy", 2], ["maybe", "buy", 2],
+      ["maybe", "maybe", 7], ["yes", "maybe", 3], ["no", "maybe", 2], [null, "maybe", 1],
+      ["no", "no", 10], ["yes", "no", 1], ["maybe", "no", 2],
+    ],
+  },
+  {
+    // DROP: 1 deposit < 30% of threshold 8; 2 of 25 (8%) would buy. Try-on effect: 1 up, 2 down.
+    deposits: 1,
+    answers: [
+      ["yes", "buy", 1], ["no", "buy", 1],
+      ["maybe", "maybe", 2], ["yes", "maybe", 1], [null, "maybe", 1],
+      ["no", "no", 15], ["maybe", "no", 3], ["yes", "no", 1],
+    ],
+  },
+];
+const SIZES = ["M", "M", "M", "L", "S", "XL", "L", "M"];
+// Enough shoppers that the busiest design's audience doesn't cover everyone.
+const sampleCount = Math.max(manifest.sampleShoppers ?? 40, ...SCENARIOS.map((sc) => sc.answers.reduce((n, a) => n + a[2], 0) + 6));
+const day = 864e5;
+const sampleShoppers = [];
+for (let i = 0; i < sampleCount; i++) {
   const s = must(
     await db
       .from("shoppers")
@@ -207,25 +243,79 @@ for (let i = 0; i < (manifest.sampleShoppers ?? 30); i++) {
       .single(),
   );
   await db.from("link_opens").insert({ campaign_id: campaign.id });
-  for (const [j, d] of designs.entries()) {
-    const r = Math.random();
-    const choice = r < weights[j] ? "buy" : r < weights[j] + 0.25 ? "maybe" : "no";
-    const colour = d.colourways.length ? pick(d.colourways) : null;
-    const size = pick(["M", "M", "L", "S", "XL"]);
-    await db.from("reactions").insert({ shopper_id: s.id, design_id: d.id, choice, colour, size });
-    if (choice === "buy" && Math.random() < 0.6) {
-      await db.from("preorders").insert({
+  sampleShoppers.push(s);
+}
+await db.from("link_opens").insert(Array.from({ length: Math.round(sampleCount / 2) }, () => ({ campaign_id: campaign.id })));
+
+// A sample shopper who "tried on" a design gets a photo record with no file (deleted_at set,
+// nothing stored) and a finished try-on without a result, so "tried on" counts them.
+const photoOf = new Map();
+async function samplePhoto(s, when) {
+  if (!photoOf.has(s.id)) {
+    const hash = sha256(`sample-${s.id}`);
+    const row = must(
+      await db
+        .from("photos")
+        .insert({ shopper_id: s.id, storage_path: `demo/sample-none/${s.id}.jpg`, sha256: hash, created_at: when, deleted_at: when })
+        .select()
+        .single(),
+    );
+    photoOf.set(s.id, row);
+  }
+  return photoOf.get(s.id);
+}
+
+for (const [j, d] of designs.entries()) {
+  const sc = SCENARIOS[j];
+  if (!sc) continue;
+  const rows = sc.answers.flatMap(([before, after, n]) => Array.from({ length: n }, () => ({ before, after })));
+  // Rotate which shoppers tried which design, so the designs' audiences overlap but differ.
+  const offset = j * 5;
+  let deposits = sc.deposits;
+  for (const [k, r] of rows.entries()) {
+    const s = sampleShoppers[(k + offset) % sampleShoppers.length];
+    const when = new Date(Date.now() - (3 - (k % 3)) * day + k * 60_000).toISOString();
+    const photo = await samplePhoto(s, when);
+    must(
+      await db.from("tryons").insert({
+        photo_id: photo.id,
+        photo_hash: photo.sha256,
+        design_id: d.id,
+        status: "done",
+        created_at: when,
+        finished_at: when,
+        latency_ms: 0,
+      }),
+    );
+    const colour = d.colourways.length ? d.colourways[k % 4 === 3 ? 1 % d.colourways.length : 0] : null;
+    const size = SIZES[k % SIZES.length];
+    must(
+      await db.from("reactions").insert({
         shopper_id: s.id,
         design_id: d.id,
-        amount_ngn: Math.round((d.price_ngn * campaign.deposit_pct) / 100),
-        colour,
-        size,
-        paystack_reference: `demo_${token().slice(0, 12)}`,
-        status: "paid",
-        paid_at: new Date().toISOString(),
-      });
+        before_choice: r.before,
+        before_at: when,
+        choice: r.after,
+        updated_at: when,
+      }),
+    );
+    if (r.after === "buy" && deposits > 0) {
+      deposits--;
+      must(
+        await db.from("preorders").insert({
+          shopper_id: s.id,
+          design_id: d.id,
+          amount_ngn: Math.round((d.price_ngn * campaign.deposit_pct) / 100),
+          colour,
+          size,
+          paystack_reference: `demo_${token().slice(0, 12)}`,
+          status: "paid",
+          paid_at: when,
+        }),
+      );
     }
   }
+  console.log(`  ✓ sample demand for ${d.title}: ${rows.length} try-ons, ${sc.deposits} deposits`);
 }
 
 console.log(`\nDemo campaign ready at ${process.env.NEXT_PUBLIC_APP_URL ?? ""}/c/demo (${mock ? "mock" : "Clothsy"} try-ons)`);
