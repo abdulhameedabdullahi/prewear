@@ -20,6 +20,7 @@ import {
 } from "@/lib/tryon/queue";
 import { codeOf, GARMENT_REJECTED_MESSAGE, planFor, TRY_AGAIN_SHORTLY } from "@/lib/tryon/errors";
 import type { Stage, Timings } from "@/lib/tryon/latency";
+import type { Landmark } from "@/lib/tryon/fidelity";
 
 export type TryOnRow = {
   id: string;
@@ -46,7 +47,14 @@ export type TryonChecks = {
   provider: ProviderName;
   input?: Metrics;
   result?: ResultReport;
-  browser?: { personFound: boolean; at: string };
+  /** What the shopper's browser found in the result: a person, and how far the body shape drifted. */
+  browser?: {
+    personFound: boolean;
+    at: string;
+    silhouette?: { drift: number; parts: Record<string, number> } | null;
+    flags?: string[];
+    landmarks?: Landmark[] | null;
+  };
 };
 
 export { SUSPECT_MESSAGE } from "@/lib/tryon/messages";
@@ -321,16 +329,21 @@ export async function queueInfo(row: Pick<TryOnRow, "status" | "queued_at">) {
  * The garment and the shopper photo a result is compared with. Either may be gone (photo deleted
  * meanwhile): the comparison is then skipped, not failed.
  */
-async function referenceImages(row: TryOnRow): Promise<{ garment?: Buffer; person?: Buffer }> {
+async function referenceImages(row: TryOnRow): Promise<{ garment?: Buffer; person?: Buffer; personPose?: Landmark[] | null }> {
   const db = adminClient();
   const [{ data: photo }, { data: design }] = await Promise.all([
-    db.from("photos").select("storage_path").eq("id", row.photo_id).is("deleted_at", null).maybeSingle<{ storage_path: string }>(),
+    db
+      .from("photos")
+      .select("storage_path, pose")
+      .eq("id", row.photo_id)
+      .is("deleted_at", null)
+      .maybeSingle<{ storage_path: string; pose: Landmark[] | null }>(),
     db.from("designs").select("garment_image_path").eq("id", row.design_id).maybeSingle<{ garment_image_path: string | null }>(),
   ]);
   const read = (bucket: string, path?: string | null) =>
     path ? downloadImage(bucket, path).then((img) => img.bytes, () => undefined) : Promise.resolve(undefined);
   const [person, garment] = await Promise.all([read(BUCKETS.photos, photo?.storage_path), read(BUCKETS.garments, design?.garment_image_path)]);
-  return { person, garment };
+  return { person, garment, personPose: photo?.pose ?? null };
 }
 
 /** Poll once. Moves the queue, and only talks to the provider while the row is pending there. */

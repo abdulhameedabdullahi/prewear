@@ -9,6 +9,7 @@ import { activeProviderName, isMockJob, providerNamed } from "@/lib/tryon/provid
 import type { TryonChecks } from "@/lib/tryon/pipeline";
 import { Monogram } from "@/components/pw/logo";
 import { latencySummary, type Timings } from "@/lib/tryon/latency";
+import { FIDELITY } from "@/lib/tryon/fidelity";
 
 export const metadata: Metadata = { title: "Admin" };
 
@@ -199,14 +200,24 @@ function ChecksSummary({ checks }: { checks: TryonChecks | null }) {
     <ul className="caption flex min-w-56 flex-col gap-1">
       {input && <li>Inputs passed · photo↔garment distance {String(input.distanceToGarment ?? "–")}</li>}
       {result ? (
-        <li className={result.ok ? "" : "text-error"}>
-          {result.ok ? "Result verified" : result.reasons.join(", ")} · Δgarment {result.distanceToGarment ?? "–"} · Δperson{" "}
-          {result.distanceToPerson ?? "–"} · σ {result.stdev ?? "–"} · AI label {result.aiLabel.found ? "found" : "missing"}
-        </li>
+        <>
+          <li className={result.ok ? (result.reasons.length ? "text-warning" : "") : "text-error"}>
+            {result.reasons.length ? result.reasons.join(", ") : "Result verified"} · Δgarment {result.distanceToGarment ?? "–"} · Δperson{" "}
+            {result.distanceToPerson ?? "–"} · σ {result.stdev ?? "–"} · AI label {result.aiLabel.found ? "found" : "missing"}
+          </li>
+          <li>
+            Colour ΔE2000 {result.colour ? `${result.colour.meanDeltaE} (${result.colour.box} box)` : "–"} · limit {FIDELITY.maxColourDeltaE}
+          </li>
+        </>
       ) : (
         <li className="text-muted">No result yet</li>
       )}
-      {browser && <li className={browser.personFound ? "" : "text-error"}>Browser: {browser.personFound ? "person found" : "no person"}</li>}
+      {browser && (
+        <li className={browser.flags?.length ? "text-warning" : ""}>
+          Browser: {browser.personFound ? "person found" : "no person"} · silhouette drift{" "}
+          {browser.silhouette ? `${Math.round(browser.silhouette.drift * 100)}%` : "–"} · limit {FIDELITY.maxSilhouetteDrift * 100}%
+        </li>
+      )}
     </ul>
   );
 }

@@ -81,7 +81,7 @@ function shrink(source: ImageBitmap | HTMLImageElement): HTMLCanvasElement {
 }
 
 export type PhotoPoseResult =
-  | { status: "ok" }
+  | { status: "ok"; landmarks: Landmark[] }
   | { status: "retake"; code: PoseCode; message: string }
   | { status: "unavailable" };
 
@@ -94,17 +94,25 @@ export async function poseCheckPhoto(photo: Blob, waitMs = 12_000): Promise<Phot
     const canvas = shrink(bitmap);
     bitmap.close();
     const verdict = evaluateShopperPoses(lm.detect(canvas).landmarks);
-    return verdict.ok ? { status: "ok" } : { status: "retake", code: verdict.code, message: verdict.message };
+    if (!verdict.ok) return { status: "retake", code: verdict.code, message: verdict.message };
+    return { status: "ok", landmarks: compact(lm.detect(canvas).landmarks[0]) };
   } catch {
     return { status: "unavailable" };
   }
 }
 
+/** Landmarks rounded to 3 places: enough for proportions, a small payload. */
+const compact = (lm: Landmark[]) =>
+  lm.map((p) => ({ x: Math.round(p.x * 1000) / 1000, y: Math.round(p.y * 1000) / 1000, visibility: Math.round((p.visibility ?? 0) * 100) / 100 }));
+
+export type ResultPose = { personFound: boolean; landmarks: Landmark[] | null };
+
 /**
- * Before a result is revealed: is there a person in it? null when the check couldn't run
- * (model not loaded in time, or the image couldn't be read), so the caller shows the result.
+ * Before a result is revealed: is there a person in it, and where is their body (for the
+ * silhouette check)? null when the check couldn't run (model not loaded in time, or the image
+ * couldn't be read), so the caller shows the result.
  */
-export async function poseCheckResult(url: string, waitMs = 4_000): Promise<boolean | null> {
+export async function poseCheckResult(url: string, waitMs = 4_000): Promise<ResultPose | null> {
   const lm = await landmarker(waitMs);
   if (!lm) return null;
   try {
@@ -112,7 +120,8 @@ export async function poseCheckResult(url: string, waitMs = 4_000): Promise<bool
     img.crossOrigin = "anonymous"; // a cross-origin image must allow reading its pixels
     img.src = url;
     await img.decode();
-    return resultHasPerson(lm.detect(shrink(img)).landmarks);
+    const poses = lm.detect(shrink(img)).landmarks;
+    return { personFound: resultHasPerson(poses), landmarks: poses[0] ? compact(poses[0]) : null };
   } catch {
     return null;
   }

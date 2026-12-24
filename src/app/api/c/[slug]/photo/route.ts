@@ -8,6 +8,7 @@ import { checkFile, checkNotSameImage, checkShopperPhoto, type CheckFailure } fr
 import { campaignGarments } from "@/lib/tryon/pipeline";
 import { clientIp, sha256 } from "@/lib/crypto";
 import { rateLimit } from "@/lib/rate-limit";
+import { poseSchema } from "@/lib/validation/schemas";
 import { audit } from "@/lib/audit";
 import { deleteShopperPhotos } from "@/lib/photo-deletion";
 
@@ -62,7 +63,7 @@ export const POST = handle(async (req: Request, ctx: RouteContext<"/api/c/[slug]
 
   const { data, error } = await db
     .from("photos")
-    .insert({ shopper_id: shopperId, storage_path: path, sha256: hash, timings: { submitted, uploaded: Date.now() } } as never)
+    .insert({ shopper_id: shopperId, storage_path: path, sha256: hash, pose: parsePose(form.get("pose")), timings: { submitted, uploaded: Date.now() } } as never)
     .select("id")
     .single<{ id: string }>();
   if (error) throw error;
@@ -110,3 +111,14 @@ export const DELETE = handle(async (_req: Request, ctx: RouteContext<"/api/c/[sl
   await audit(`shopper:${shopperId}`, "photo.deleted", "shopper", shopperId, { count: deleted, by: "shopper" });
   return json({ ok: true, deleted });
 });
+
+/** The browser's body landmarks for this photo: 33 points, fractions of the frame. Anything else is dropped. */
+function parsePose(raw: FormDataEntryValue | null) {
+  if (typeof raw !== "string" || raw.length > 8_000) return null;
+  try {
+    const parsed = poseSchema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}

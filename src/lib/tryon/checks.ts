@@ -7,6 +7,20 @@
  * "block" stops the upload or try-on before any credit is spent; "warn" is advice only.
  */
 import sharp, { type Metadata } from "sharp";
+import {
+  bodyBox,
+  decide,
+  FALLBACK_BODY_BOX,
+  FIDELITY,
+  kmeansLab,
+  paletteDistance,
+  rgbToLab,
+  type Box,
+  type Cluster,
+  type Flag,
+  type Lab,
+  type Landmark,
+} from "./fidelity.ts";
 
 /** Every threshold in one place. Change them here; the tests read them from here too. */
 export const THRESHOLDS = {
@@ -14,18 +28,32 @@ export const THRESHOLDS = {
   maxBytes: 4 * 1024 * 1024,
   /** Short side in px. Smaller and the try-on comes out soft. */
   minShortSide: 512,
-  /** Mean luminance, 0–255 (sharp greyscale, Rec. 601). Below: too dark. Above: washed out. */
-  minLuminance: 45,
-  maxLuminance: 235,
   /**
-   * Variance of the Laplacian (a sharpness measure: edges give large values, blur gives small
-   * ones), measured on a greyscale copy scaled to 512 px on its long side so the number doesn't
-   * depend on resolution. Measured on the three demo garment photos (2026-12-23): sharp, they
-   * score 1,045–9,576; with a Gaussian blur of σ 4 px at full size, 24–112; σ 6 px (clearly
-   * soft), 11–39; σ 8 px, 5–11. 60 rejects visibly blurred photos and leaves a wide margin
-   * below sharp ones. Person photos have less fine texture than fabric: tune with real uploads.
+   * Exposure is judged on the whole frame, never on its average: a person with dark skin in
+   * dark clothes, in good light, has a low average brightness but bright parts elsewhere.
+   * "Too dark" = even the brightest tenth of the photo (90th percentile luminance, 0–255) is
+   * below this. Measured (2026-12-24): normal photos 240+; the same photos darkened to a third,
+   * 86 (still usable); to a fifth, 49 (too dark to read).
    */
-  minSharpness: 60,
+  minBrightP90: 60,
+  /** "Washed out" = even the darkest tenth (10th percentile) is brighter than this. */
+  maxDarkP10: 200,
+  /**
+   * Blur, relative to the photo's own contrast, so dim light, low contrast or skin tone can't
+   * read as blur: the histogram is equalised first (contrast-limited, see equalise()), then the
+   * variance of the Laplacian (edge strength) is divided by the variance of the pixels.
+   * Measured on the three demo garments (2026-12-24): sharp 0.21–1.38; the same darkened to a
+   * third 0.20–1.41 (barely moves; the old absolute score fell from 9,574 to 1,072); Gaussian
+   * blur σ 2 px 0.04–0.32 (soft but usable); σ 4 px 0.008–0.027, also when dark. 0.03 refuses
+   * σ 4 and worse.
+   */
+  minRelativeSharpness: 0.03,
+  /**
+   * How far equalisation may stretch any grey level. Full equalisation (no limit) turned JPEG
+   * noise in a blurred photo's flat areas into fake edges: a σ 4 blur scored 0.23 against 0.48
+   * sharp. With 2, sharp and blurred are 8× or more apart.
+   */
+  equaliseClip: 2,
   /** Garments: height / width at least this ("portrait-ish"; square passes). */
   garmentMinAspect: 0.9,
   /**
@@ -161,16 +189,15 @@ export async function checkFile(buf: Buffer, subject: Subject): Promise<CheckRes
 
 /** Not too dark, not washed out, not blurry, and no EXIF (location) data left in the file. */
 export async function checkShopperPhoto(buf: Buffer): Promise<CheckResult> {
-  const [luminance, sharpness, meta] = await Promise.all([meanLuminance(buf), laplacianVariance(buf), sharp(buf).metadata()]);
+  const [exp, sharpness, meta] = await Promise.all([exposure(buf), relativeSharpness(buf), sharp(buf).metadata()]);
   const hasExif = !!meta.exif?.length;
-  const metrics: Metrics = { luminance: round(luminance), sharpness: round(sharpness), exif: hasExif };
+  const metrics: Metrics = { luminance: round(exp.mean), p10: exp.p10, p90: exp.p90, sharpness: round(sharpness, 3), exif: hasExif };
   const failures: CheckFailure[] = [];
-  if (luminance < THRESHOLDS.minLuminance)
+  if (exp.p90 < THRESHOLDS.minBrightP90)
     failures.push(block("TOO_DARK", "The photo is too dark. Stand facing a window or a bright light."));
-  if (luminance > THRESHOLDS.maxLuminance) failures.push(block("TOO_BRIGHT", "The photo is washed out. Move out of direct sunlight."));
-  // Sharpness scales with contrast, so a dark or washed-out photo also scores low: ask for
-  // better light first and judge blur once the exposure is right.
-  if (!failures.length && sharpness < THRESHOLDS.minSharpness)
+  if (exp.p10 > THRESHOLDS.maxDarkP10) failures.push(block("TOO_BRIGHT", "The photo is washed out. Move out of direct sunlight."));
+  // Judge blur once the exposure is right: a photo that's mostly black has no edges to measure.
+  if (!failures.length && sharpness < THRESHOLDS.minRelativeSharpness)
     failures.push(block("BLURRY", "The photo is blurry. Hold your phone still, or lean it on something, and try again."));
   // Our resize drops EXIF; this proves it, so a GPS position can never reach Clothsy.
   if (hasExif) failures.push(block("EXIF_PRESENT", "We couldn’t remove your photo’s hidden details. Please try again."));
@@ -253,7 +280,8 @@ export async function checkTryonInputs(person: Buffer, garment: Buffer): Promise
 
 // ---------------------------------------------------------------- results
 
-export type ResultReason = "BLANK_RESULT" | "RESULT_EQUALS_GARMENT" | "RESULT_EQUALS_PERSON";
+/** Every flag a result can get; lib/tryon/fidelity.ts decides which ones hide it. */
+export type ResultReason = Flag;
 
 export type ResultReport = {
   ok: boolean;
@@ -267,15 +295,27 @@ export type ResultReport = {
   /** Mean RGB difference (0–255) to each reference; see THRESHOLDS.resultMinColourDifference. */
   colourDiffToGarment: number | null;
   colourDiffToPerson: number | null;
-  /** Clothsy's machine-readable AI label (IPTC DigitalSourceType in the XMP). Recorded, never blocks. */
+  /** Clothsy's machine-readable AI label (IPTC DigitalSourceType in the XMP). Missing = a soft flag. */
   aiLabel: { found: boolean; digitalSourceType: string | null };
+  /** Garment colours against the colours in the result's body area (lib/tryon/fidelity.ts). */
+  colour?: {
+    meanDeltaE: number;
+    perColour: number[];
+    garment: Cluster[];
+    result: Cluster[];
+    /** Where the body area came from: the shopper photo's pose landmarks, or the fallback box. */
+    box: "pose" | "fallback";
+  } | null;
 };
 
 /**
  * Run on the provider's bytes as received, before anything is shown. A result that is blank,
  * or basically the garment or the unchanged shopper photo, is not a try-on.
  */
-export async function verifyResult(raw: Buffer, refs: { garment?: Buffer; person?: Buffer }): Promise<ResultReport> {
+export async function verifyResult(
+  raw: Buffer,
+  refs: { garment?: Buffer; person?: Buffer; personPose?: Landmark[] | null },
+): Promise<ResultReport> {
   const report: ResultReport = {
     ok: false,
     reasons: [],
@@ -330,8 +370,63 @@ export async function verifyResult(raw: Buffer, refs: { garment?: Buffer; person
     report.colourDiffToPerson = p.colour;
     if (p.same) report.reasons.push("RESULT_EQUALS_PERSON");
   }
-  report.ok = report.reasons.length === 0;
+  if (refs.garment) {
+    // A try-on keeps the shopper's framing, so the shopper photo's landmarks locate the body in
+    // the result too. The browser adds the result's own landmarks later (silhouette check).
+    const box = bodyBox(refs.personPose);
+    report.colour = await colourFidelity(raw, refs.garment, box ?? FALLBACK_BODY_BOX).then(
+      (c) => (c ? { ...c, box: box ? ("pose" as const) : ("fallback" as const) } : null),
+      () => null,
+    );
+    if (report.colour && report.colour.meanDeltaE > FIDELITY.maxColourDeltaE) report.reasons.push("COLOUR_MISMATCH");
+  }
+  if (!report.aiLabel.found) report.reasons.push("NO_AI_LABEL");
+  report.ok = !decide(report.reasons).hide;
   return report;
+}
+
+/** Lab colours of an RGB buffer, every pixel or only those `keep` lets through. */
+function labPixels(data: Buffer, keep?: (r: number, g: number, b: number) => boolean): Lab[] {
+  const out: Lab[] = [];
+  for (let i = 0; i + 2 < data.length; i += 3) {
+    const [r, g, b] = [data[i], data[i + 1], data[i + 2]];
+    if (!keep || keep(r, g, b)) out.push(rgbToLab(r, g, b));
+  }
+  return out;
+}
+
+/** The garment's main colours, background left out (pixels close to the corner colour). */
+export async function garmentPalette(buf: Buffer): Promise<Cluster[]> {
+  const bg = await backgroundStats(buf);
+  const data = await sharp(buf).flatten({ background: "#ffffff" }).removeAlpha().resize(64, 64, { fit: "inside" }).raw().toBuffer();
+  const [br, bgG, bb] = bg.background;
+  const garment = labPixels(data, (r, g, b) => Math.hypot(r - br, g - bgG, b - bb) > THRESHOLDS.garmentPixelDistance);
+  // A busy background can't be told apart from the garment: use the whole photo then.
+  return kmeansLab(garment.length >= 200 ? garment : labPixels(data));
+}
+
+/** The main colours inside a box (fractions of the frame) of an image. */
+export async function regionPalette(buf: Buffer, box: Box): Promise<Cluster[]> {
+  const { width = 0, height = 0 } = await sharp(buf).metadata();
+  const left = Math.floor(box.left * width);
+  const top = Math.floor(box.top * height);
+  const w = Math.max(1, Math.min(width - left, Math.round(box.width * width)));
+  const h = Math.max(1, Math.min(height - top, Math.round(box.height * height)));
+  const data = await sharp(buf)
+    .flatten({ background: "#ffffff" })
+    .removeAlpha()
+    .extract({ left, top, width: w, height: h })
+    .resize(64, 64, { fit: "inside" })
+    .raw()
+    .toBuffer();
+  return kmeansLab(labPixels(data), FIDELITY.resultClusters);
+}
+
+/** CIEDE2000 from the garment's colours to the result's body area. Null if either has no colours. */
+export async function colourFidelity(result: Buffer, garment: Buffer, box: Box) {
+  const [g, r] = await Promise.all([garmentPalette(garment), regionPalette(result, box)]);
+  const d = paletteDistance(g, r);
+  return d ? { ...d, garment: g, result: r } : null;
 }
 
 /**
@@ -347,38 +442,6 @@ export function readAiLabel(raw: Buffer, xmp: Buffer | undefined): ResultReport[
 }
 
 // ---------------------------------------------------------------- measurements
-
-/** Mean luminance 0–255. Transparent pixels count as white. */
-export async function meanLuminance(buf: Buffer) {
-  const stats = await sharp(buf).flatten({ background: "#ffffff" }).greyscale().stats();
-  return stats.channels[0]?.mean ?? 0;
-}
-
-/** Variance of the 4-neighbour Laplacian on a greyscale copy at most 512 px on its long side. */
-export async function laplacianVariance(buf: Buffer) {
-  const { data, info } = await sharp(buf)
-    .flatten({ background: "#ffffff" })
-    .greyscale()
-    .resize({ width: 512, height: 512, fit: "inside", withoutEnlargement: true })
-    .raw()
-    .toBuffer({ resolveWithObject: true });
-  const { width: w, height: h } = info;
-  let sum = 0;
-  let sumSq = 0;
-  let n = 0;
-  for (let y = 1; y < h - 1; y++) {
-    for (let x = 1; x < w - 1; x++) {
-      const i = y * w + x;
-      const lap = data[i - w] + data[i + w] + data[i - 1] + data[i + 1] - 4 * data[i];
-      sum += lap;
-      sumSq += lap * lap;
-      n++;
-    }
-  }
-  if (!n) return 0;
-  const mean = sum / n;
-  return sumSq / n - mean * mean;
-}
 
 /**
  * Difference hash: shrink to 9×8 greyscale and record, for each row, whether each pixel is
@@ -415,6 +478,90 @@ export function hamming(a: bigint, b: bigint) {
     x >>= BigInt(1);
   }
   return n;
+}
+
+/** Greyscale copy at most 512 px on its long side, as raw bytes. */
+function greyscale512(buf: Buffer) {
+  return sharp(buf)
+    .flatten({ background: "#ffffff" })
+    .greyscale()
+    .resize({ width: 512, height: 512, fit: "inside", withoutEnlargement: true })
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+}
+
+/** Mean and 10th / 90th percentile luminance (0–255). */
+export async function exposure(buf: Buffer) {
+  const { data } = await greyscale512(buf);
+  const hist = new Array<number>(256).fill(0);
+  let sum = 0;
+  for (const v of data) {
+    hist[v]++;
+    sum += v;
+  }
+  const at = (q: number) => {
+    let acc = 0;
+    for (let v = 0; v < 256; v++) if ((acc += hist[v]) >= q * data.length) return v;
+    return 255;
+  };
+  return { mean: sum / Math.max(1, data.length), p10: at(0.1), p90: at(0.9) };
+}
+
+/**
+ * Contrast-limited histogram equalisation: spreads the grey levels a photo actually uses over
+ * the full range (so a dim or low-contrast photo is judged like a bright one), but no level is
+ * stretched more than `clip` times, so sensor and JPEG noise in flat areas isn't turned into
+ * fake edges. Bins above clip × the mean bin count are cut and the excess shared out evenly.
+ */
+export function equalise(data: Uint8Array, clip: number): Uint8Array {
+  const hist = new Array<number>(256).fill(0);
+  for (const v of data) hist[v]++;
+  const limit = (clip * data.length) / 256;
+  let excess = 0;
+  for (let v = 0; v < 256; v++) {
+    if (hist[v] > limit) {
+      excess += hist[v] - limit;
+      hist[v] = limit;
+    }
+  }
+  const lut = new Array<number>(256);
+  let acc = 0;
+  for (let v = 0; v < 256; v++) {
+    acc += hist[v] + excess / 256;
+    lut[v] = Math.round((acc / data.length) * 255);
+  }
+  return Uint8Array.from(data, (v) => lut[v]);
+}
+
+/**
+ * Sharpness relative to the photo's own contrast: equalise (above), then divide the variance of
+ * the 4-neighbour Laplacian (edge strength) by the variance of the pixels.
+ */
+export async function relativeSharpness(buf: Buffer) {
+  const { data, info } = await greyscale512(buf);
+  const eq = equalise(data, THRESHOLDS.equaliseClip);
+  const { width: w, height: h } = info;
+  let m = 0;
+  let m2 = 0;
+  for (const v of eq) {
+    m += v;
+    m2 += v * v;
+  }
+  const pixelVar = m2 / eq.length - (m / eq.length) ** 2;
+  if (pixelVar <= 0) return 0;
+  let s = 0;
+  let s2 = 0;
+  let n = 0;
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      const lap = eq[i - w] + eq[i + w] + eq[i - 1] + eq[i + 1] - 4 * eq[i];
+      s += lap;
+      s2 += lap * lap;
+      n++;
+    }
+  }
+  return n ? (s2 / n - (s / n) ** 2) / pixelVar : 0;
 }
 
 /** Corner colour as the background; how plain it is; share of the frame that isn't background. */

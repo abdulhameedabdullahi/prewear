@@ -73,6 +73,11 @@ export const preorderBody = z
   .refine((b) => b.phone || b.email, "Add a phone number or email so we can refund or update you");
 
 /** "From this photo, would you buy it?" before any try-on. null = skipped. */
+/** MediaPipe Pose landmarks from the browser: 33 points, each a fraction of the frame. */
+export const poseSchema = z
+  .array(z.object({ x: z.number().min(-1).max(2), y: z.number().min(-1).max(2), visibility: z.number().min(0).max(1).optional() }))
+  .length(33);
+
 export const beforeBody = z.object({
   answers: z
     .array(z.object({ designId: z.uuid(), choice: z.enum(["yes", "maybe", "no"]).nullable() }))

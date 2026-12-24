@@ -10,7 +10,7 @@ export class PhotoError extends Error {}
  * F7: reject non-JPEG/PNG and files over 4 MB, then resize on the phone to ≤ 1,280 px
  * and ≤ 1 MB JPEG. Re-encoding through a canvas also drops EXIF (including GPS).
  */
-export async function preparePhoto(file: File): Promise<{ blob: Blob; brightness: number; width: number; height: number }> {
+export async function preparePhoto(file: File): Promise<{ blob: Blob; brightP90: number; width: number; height: number }> {
   if (!["image/jpeg", "image/png"].includes(file.type)) throw new PhotoError("Use a JPEG or PNG photo.");
   if (file.size > MAX_INPUT) throw new PhotoError("That photo is over 4 MB. Try another one.");
 
@@ -26,14 +26,14 @@ export async function preparePhoto(file: File): Promise<{ blob: Blob; brightness
   ctx.drawImage(bitmap, 0, 0, width, height);
   bitmap.close();
 
-  // Cheap brightness sample for instant "too dark" feedback before uploading.
+  // Cheap brightness sample for instant "too dark" feedback before uploading. Judged on the
+  // brightest tenth of the frame, never the average, so skin tone can't make a photo "too dark"
+  // (same rule as the server: THRESHOLDS.minBrightP90 in lib/tryon/checks.ts).
   const sample = ctx.getImageData(0, 0, width, height).data;
-  let sum = 0;
-  let n = 0;
-  for (let i = 0; i < sample.length; i += 4 * 97) {
-    sum += 0.299 * sample[i] + 0.587 * sample[i + 1] + 0.114 * sample[i + 2];
-    n++;
-  }
+  const lum: number[] = [];
+  for (let i = 0; i < sample.length; i += 4 * 97) lum.push(0.299 * sample[i] + 0.587 * sample[i + 1] + 0.114 * sample[i + 2]);
+  lum.sort((a, b) => a - b);
+  const brightP90 = lum[Math.floor(lum.length * 0.9)] ?? 255;
 
   let quality = 0.85;
   let blob = await toBlob(canvas, quality);
@@ -41,7 +41,7 @@ export async function preparePhoto(file: File): Promise<{ blob: Blob; brightness
     quality -= 0.15;
     blob = await toBlob(canvas, quality);
   }
-  return { blob, brightness: sum / n, width, height };
+  return { blob, brightP90, width, height };
 }
 
 const toBlob = (canvas: HTMLCanvasElement, quality: number) =>

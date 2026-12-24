@@ -345,6 +345,9 @@ function BeforeStep({ slug, designs, onDone }: Props & { onDone: () => void }) {
   );
 }
 
+/** Same as THRESHOLDS.minBrightP90 (lib/tryon/checks.ts, server-only): even the brightest tenth of the photo is dark. */
+const BROWSER_MIN_BRIGHT_P90 = 60;
+
 function PhotoStep({ slug, samples, consent, onDone }: Props & { onDone: () => void }) {
   const [problems, setProblems] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -367,9 +370,9 @@ function PhotoStep({ slug, samples, consent, onDone }: Props & { onDone: () => v
     setProblems([]);
     setBusy(true);
     try {
-      const { blob, brightness, width, height } = await preparePhoto(file);
+      const { blob, brightP90, width, height } = await preparePhoto(file);
       const local: string[] = [];
-      if (brightness < 45) local.push("The photo is too dark. Stand facing a window or a bright light.");
+      if (brightP90 < BROWSER_MIN_BRIGHT_P90) local.push("The photo is too dark. Stand facing a window or a bright light.");
       if (height < width) local.push("Hold your phone upright so your whole body fits in the frame.");
       if (local.length) return setProblems(local);
 
@@ -381,6 +384,8 @@ function PhotoStep({ slug, samples, consent, onDone }: Props & { onDone: () => v
       const form = new FormData();
       form.set("photo", blob, "photo.jpg");
       form.set("submittedAt", String(submittedAt));
+      // Body landmarks only (33 points), so the server can find the body in each result.
+      if (pose.status === "ok") form.set("pose", JSON.stringify(pose.landmarks));
       form.set("sentAt", String(Date.now()));
       const { ok, body } = await api(`/api/c/${slug}/photo`, { method: "POST", body: form });
       if (!ok) return setProblems(body.problems ?? [body.error ?? "Upload failed. Try again."]);
@@ -697,16 +702,17 @@ function DesignCard({
     if (!needsCheck || !resultUrl || !tryon?.tryonId) return;
     let live = true;
     const tryonId = tryon.tryonId;
-    poseCheckResult(resultUrl).then((found) => {
+    poseCheckResult(resultUrl).then(async (found) => {
       if (!live) return;
-      setPersonCheck((prev) => ({ ...prev, [resultUrl]: found === false ? "failed" : "passed" }));
-      if (found !== null) {
-        api(`/api/tryons/${tryonId}/check`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ personFound: found }),
-        });
-      }
+      if (found === null) return setPersonCheck((prev) => ({ ...prev, [resultUrl]: "passed" }));
+      // The server combines this with its own checks and decides whether to hide the result.
+      const { ok, body } = await api(`/api/tryons/${tryonId}/check`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ personFound: found.personFound, landmarks: found.landmarks }),
+      });
+      if (!live) return;
+      setPersonCheck((prev) => ({ ...prev, [resultUrl]: ok && body.status === "suspect" ? "failed" : "passed" }));
     });
     return () => {
       live = false;

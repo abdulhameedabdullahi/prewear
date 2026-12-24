@@ -2,6 +2,7 @@
 // no network, no credits. Run with `npm test`.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { FIDELITY } from "./fidelity.ts";
 import sharp from "sharp";
 import {
   THRESHOLDS,
@@ -15,6 +16,7 @@ import {
   readAiLabel,
   sniffType,
   verifyResult,
+  relativeSharpness,
   type CheckResult,
 } from "./checks.ts";
 
@@ -141,6 +143,30 @@ describe("checkShopperPhoto", () => {
     assert.deepEqual(codes(await checkShopperPhoto(dark)), ["TOO_DARK"]);
   });
 
+  it("doesn't call a dark-skinned person in dark clothes, in good light, too dark", async () => {
+    // Most of the frame dark (skin, hair, clothes), a bright wall behind: the average is low,
+    // but the photo is well exposed. Judged on the whole frame, it passes.
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="900">
+      <rect width="600" height="900" fill="#e8e4dc"/>
+      <rect x="60" y="60" width="480" height="840" fill="#3a2418"/>
+      <rect x="120" y="300" width="360" height="600" fill="#1c1c22"/></svg>`;
+    const photo = await sharp(await detailed(600, 900))
+      .composite([{ input: await sharp(Buffer.from(svg)).png().toBuffer(), blend: "multiply" }])
+      .jpeg()
+      .toBuffer();
+    const r = await checkShopperPhoto(photo);
+    assert.ok(Number(r.metrics.luminance) < 60, `mean ${r.metrics.luminance}`);
+    assert.ok(!codes(r).includes("TOO_DARK"), JSON.stringify(r.metrics));
+  });
+
+  it("scores sharpness the same in dim light: dimness never reads as blur", async () => {
+    const photo = await detailed(600, 900);
+    const dim = await sharp(photo).linear(0.35, 0).jpeg().toBuffer();
+    const [a, b] = [await relativeSharpness(photo), await relativeSharpness(dim)];
+    assert.ok(Math.abs(a - b) / a < 0.25, `bright ${a}, dim ${b}`);
+    assert.ok(!codes(await checkShopperPhoto(dim)).includes("BLURRY"));
+  });
+
   it("refuses a washed-out photo", async () => {
     assert.ok(codes(await checkShopperPhoto(await solid(600, 900, { r: 250, g: 250, b: 250 }))).includes("TOO_BRIGHT"));
   });
@@ -152,7 +178,7 @@ describe("checkShopperPhoto", () => {
     const b = await checkShopperPhoto(blurred);
     assert.ok(!codes(a).includes("BLURRY"), `sharp scored ${a.metrics.sharpness}`);
     assert.ok(codes(b).includes("BLURRY"), `blurred scored ${b.metrics.sharpness}`);
-    assert.ok(Number(a.metrics.sharpness) > THRESHOLDS.minSharpness * 10);
+    assert.ok(Number(a.metrics.sharpness) > THRESHOLDS.minRelativeSharpness * 3);
   });
 
   it("refuses a photo that still carries EXIF data", async () => {
@@ -249,32 +275,79 @@ describe("checkTryonInputs", () => {
 // ---------------------------------------------------------------- results
 
 describe("verifyResult", () => {
-  it("passes a real-looking result", async () => {
-    const result = await sharp(await detailed(768, 1024, 3)).webp().toBuffer();
+  it("passes a real-looking result: the shopper, wearing the garment's colours, AI-labelled", async () => {
+    const result = await sharp(await person(768, 1024, { top: "#b5452b", legs: "#b5452b" }))
+      .withXmp(XMP_LABEL)
+      .webp()
+      .toBuffer();
     const r = await verifyResult(result, { garment: await garment(), person: await person() });
     assert.equal(r.ok, true, JSON.stringify(r));
     assert.deepEqual(r.reasons, []);
     assert.equal(r.format, "webp");
+    assert.ok(r.colour!.meanDeltaE <= FIDELITY.maxColourDeltaE, `ΔE ${r.colour!.meanDeltaE}`);
+    assert.equal(r.colour!.box, "fallback");
     assert.ok(r.distanceToGarment! > THRESHOLDS.resultSameDistance && r.distanceToPerson! > THRESHOLDS.resultSameDistance);
+  });
+
+  it("flags the wrong colour, but one soft flag alone doesn't hide the result", async () => {
+    const blue = await sharp(await person(768, 1024, { top: "#2140a8", legs: "#2140a8" })).withXmp(XMP_LABEL).jpeg().toBuffer();
+    const r = await verifyResult(blue, { garment: await garment(), person: await person() });
+    assert.deepEqual(r.reasons, ["COLOUR_MISMATCH"]);
+    assert.ok(r.colour!.meanDeltaE > FIDELITY.maxColourDeltaE, `ΔE ${r.colour!.meanDeltaE}`);
+    assert.equal(r.ok, true);
+  });
+
+  it("hides a result with two soft flags: wrong colour and no AI label", async () => {
+    const blue = await sharp(await person(768, 1024, { top: "#2140a8", legs: "#2140a8" })).jpeg().toBuffer();
+    const r = await verifyResult(blue, { garment: await garment(), person: await person() });
+    assert.deepEqual(r.reasons, ["COLOUR_MISMATCH", "NO_AI_LABEL"]);
+    assert.equal(r.ok, false);
+  });
+
+  it("measures colour where the shopper's landmarks put the body", async () => {
+    // Body on the left third of the frame: the fallback box (the middle) would miss it.
+    const pose = Array.from({ length: 33 }, () => ({ x: 0, y: 0, visibility: 0 }));
+    Object.assign(pose, {
+      11: { x: 0.12, y: 0.25, visibility: 1 },
+      12: { x: 0.28, y: 0.25, visibility: 1 },
+      23: { x: 0.14, y: 0.55, visibility: 1 },
+      24: { x: 0.26, y: 0.55, visibility: 1 },
+    });
+    const img = await sharp(
+      Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="600" height="900">
+        <rect width="600" height="900" fill="#2140a8"/><rect x="60" y="200" width="120" height="420" fill="#b5452b"/></svg>`),
+    )
+      .withXmp(XMP_LABEL)
+      .jpeg()
+      .toBuffer();
+    const withPose = await verifyResult(img, { garment: await garment(), personPose: pose });
+    assert.equal(withPose.colour!.box, "pose");
+    assert.ok(!withPose.reasons.includes("COLOUR_MISMATCH"), JSON.stringify(withPose.colour));
+    const without = await verifyResult(img, { garment: await garment() });
+    assert.ok(without.reasons.includes("COLOUR_MISMATCH"), JSON.stringify(without.colour));
   });
 
   it("flags a 'result' that is the garment image (what the mock returns)", async () => {
     const g = await garment();
     const r = await verifyResult(g, { garment: g, person: await person() });
     assert.equal(r.ok, false);
-    assert.deepEqual(r.reasons, ["RESULT_EQUALS_GARMENT"]);
+    assert.ok(r.reasons.includes("RESULT_EQUALS_GARMENT"));
     assert.equal(r.distanceToGarment, 0);
   });
 
   it("flags a lightly re-encoded copy of the garment too", async () => {
     const g = await garment();
     const copy = await sharp(g).resize(768).webp({ quality: 70 }).toBuffer();
-    assert.deepEqual((await verifyResult(copy, { garment: g })).reasons, ["RESULT_EQUALS_GARMENT"]);
+    const r = await verifyResult(copy, { garment: g });
+    assert.ok(r.reasons.includes("RESULT_EQUALS_GARMENT"));
+    assert.equal(r.ok, false);
   });
 
   it("flags the shopper photo sent back unchanged", async () => {
     const p = await person();
-    assert.deepEqual((await verifyResult(p, { garment: await garment(), person: p })).reasons, ["RESULT_EQUALS_PERSON"]);
+    const r = await verifyResult(p, { garment: await garment(), person: p });
+    assert.ok(r.reasons.includes("RESULT_EQUALS_PERSON"));
+    assert.equal(r.ok, false);
   });
 
   it("doesn't flag the same person, pose and background in new clothes (a real try-on)", async () => {
@@ -291,8 +364,9 @@ describe("verifyResult", () => {
         .jpeg({ quality: 90 })
         .toBuffer();
     const before = await dressed("#d0d0d0"); // grey, luminance 208
-    const after = await dressed("#f0c8a0"); // peach, luminance 207
+    const after = await sharp(await dressed("#f0c8a0")).withXmp(XMP_LABEL).jpeg().toBuffer(); // peach, luminance 207
     const r = await verifyResult(after, { garment: await garment(), person: before });
+    assert.ok(!r.reasons.includes("RESULT_EQUALS_PERSON"));
     assert.ok(r.distanceToPerson! <= THRESHOLDS.resultSameDistance, `dHash distance ${r.distanceToPerson}`);
     assert.ok(r.colourDiffToPerson! >= THRESHOLDS.resultMinColourDifference, `colour difference ${r.colourDiffToPerson}`);
     assert.equal(r.ok, true, JSON.stringify(r));
@@ -306,7 +380,9 @@ describe("verifyResult", () => {
 
   it("flags bytes that don't decode, and an image too small to be a try-on", async () => {
     assert.deepEqual((await verifyResult(Buffer.from("<html>error</html>"), {})).reasons, ["BLANK_RESULT"]);
-    assert.deepEqual((await verifyResult(await detailed(200, 200), {})).reasons, ["BLANK_RESULT"]);
+    const tiny = await verifyResult(await detailed(200, 200), {});
+    assert.ok(tiny.reasons.includes("BLANK_RESULT"));
+    assert.equal(tiny.ok, false);
   });
 
   it("skips the comparisons it has no reference for", async () => {
@@ -323,9 +399,10 @@ describe("verifyResult", () => {
     assert.deepEqual((await verifyResult(await detailed(768, 1024), {})).aiLabel, { found: false, digitalSourceType: null });
   });
 
-  it("never blocks on the AI label", async () => {
-    const r = await verifyResult(await detailed(768, 1024), { garment: await garment() });
+  it("a missing AI label alone doesn't hide a result", async () => {
+    const r = await verifyResult(await person(768, 1024, { top: "#b5452b", legs: "#b5452b" }), { garment: await garment() });
     assert.equal(r.aiLabel.found, false);
+    assert.deepEqual(r.reasons, ["NO_AI_LABEL"]);
     assert.equal(r.ok, true);
   });
 });
