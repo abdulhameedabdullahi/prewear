@@ -38,6 +38,9 @@ const redactUrl = (url: string | null) => {
 class ClothsyProvider implements TryOnProvider {
   readonly name = "clothsy" as const;
   private client = new Clothsy({ apiKey: env().CLOTHSY_API_KEY, timeoutMs: 30_000 });
+  // Starting a try-on: no SDK retries. Our queue retries instead, with the same Idempotency-Key,
+  // and keeps the 12-per-minute limit, so a retry can never charge twice or burst past it.
+  private starter = new Clothsy({ apiKey: env().CLOTHSY_API_KEY, timeoutMs: 30_000, maxRetries: 0 });
 
   // Uploading the bytes (instead of passing signed storage URLs) means Clothsy never has to reach
   // our storage, so an expired or blocked link can't make it process the wrong image or nothing.
@@ -59,7 +62,7 @@ class ClothsyProvider implements TryOnProvider {
       idempotencyKey: input.idempotencyKey,
     };
     logTryon("request", { provider: this.name, ...request });
-    const created = await this.client.tryons.create(request);
+    const created = await this.starter.tryons.create(request);
     logTryon("response", { provider: this.name, call: "create", id: created.id, status: created.status });
     return { id: created.id };
   }

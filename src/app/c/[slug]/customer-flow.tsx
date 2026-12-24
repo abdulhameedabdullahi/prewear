@@ -51,9 +51,12 @@ type Props = {
 type Step = "intro" | "consent" | "before" | "photo" | "gallery";
 type TryOnState = {
   tryonId: string | null;
-  status: "pending" | "done" | "failed" | "suspect";
+  status: "queued" | "pending" | "done" | "failed" | "suspect";
   resultUrl?: string | null;
   error?: string | null;
+  errorCode?: string | null;
+  /** While queued: how many are ahead and about how long until it starts. */
+  queue?: { position: number; etaSeconds: number } | null;
   /** From the mock provider: shown with a MOCK PREVIEW label. */
   mock?: boolean;
 };
@@ -81,17 +84,21 @@ export function CustomerFlow(props: Props) {
 
   async function startTryons() {
     setStep("gallery");
-    const { ok, body } = await api(`/api/c/${props.slug}/tryons`, { method: "POST" });
+    // One id per click: the server derives each design's Idempotency-Key from it.
+    const { ok, body } = await api(`/api/c/${props.slug}/tryons`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ clickId: crypto.randomUUID() }),
+    });
     if (!ok) {
       setTryons(Object.fromEntries(props.designs.map((d) => [d.id, { tryonId: null, status: "failed", error: body.error }])));
       return;
     }
     setTryons(
       Object.fromEntries(
-        (body.tryons as { designId: string; tryonId: string | null; status: TryOnState["status"]; error?: string }[]).map((t) => [
-          t.designId,
-          { tryonId: t.tryonId, status: t.status, error: t.error },
-        ]),
+        (body.tryons as { designId: string; tryonId: string | null; status: TryOnState["status"]; error?: string; code?: string }[]).map(
+          (t) => [t.designId, { tryonId: t.tryonId, status: t.status, error: t.error, errorCode: t.code }],
+        ),
       ),
     );
   }
@@ -356,6 +363,7 @@ function PhotoStep({ slug, samples, consent, onDone }: Props & { onDone: () => v
   }, []);
 
   async function upload(file: File) {
+    const submittedAt = Date.now(); // latency stage "submitted"
     setProblems([]);
     setBusy(true);
     try {
@@ -372,6 +380,8 @@ function PhotoStep({ slug, samples, consent, onDone }: Props & { onDone: () => v
 
       const form = new FormData();
       form.set("photo", blob, "photo.jpg");
+      form.set("submittedAt", String(submittedAt));
+      form.set("sentAt", String(Date.now()));
       const { ok, body } = await api(`/api/c/${slug}/photo`, { method: "POST", body: form });
       if (!ok) return setProblems(body.problems ?? [body.error ?? "Upload failed. Try again."]);
       onDone();
@@ -493,15 +503,21 @@ function Gallery({
   // straight away.
   useEffect(() => {
     const needsUrl = ([, t]: [string, TryOnState]) => t.status === "done" && !t.resultUrl;
-    const pending = Object.entries(tryons).filter((e) => e[1].tryonId && (e[1].status === "pending" || needsUrl(e)));
+    const waiting = (t: TryOnState) => t.status === "pending" || t.status === "queued";
+    const pending = Object.entries(tryons).filter((e) => e[1].tryonId && (waiting(e[1]) || needsUrl(e)));
     if (!pending.length) return;
-    const delay = pending.every(needsUrl) ? 0 : 3000;
+    // Clothsy recommends polling every 2–3 s.
+    const delay = pending.every(needsUrl) ? 0 : 2500;
     let cancelled = false; // the photo may be replaced while a check is in flight
     const timer = setTimeout(async () => {
       const updates = await Promise.all(
         pending.map(async ([designId, t]) => {
           const { ok, body } = await api(`/api/tryons/${t.tryonId}`);
-          if (ok) return [designId, { ...t, status: body.status, resultUrl: body.resultUrl, error: body.error, mock: body.mock }] as const;
+          if (ok)
+            return [
+              designId,
+              { ...t, status: body.status, resultUrl: body.resultUrl, error: body.error, errorCode: body.errorCode, mock: body.mock, queue: body.queue },
+            ] as const;
           // A pending one just tries again next round; a finished one would loop, so stop and say so.
           return [designId, t.status === "done" ? { ...t, status: "failed", error: "Your preview didn’t load. Refresh the page to try again." } : t] as const;
         }),
@@ -517,7 +533,14 @@ function Gallery({
   const roomItems: RoomItem[] = designs.map((d) => ({
     id: d.id,
     title: d.title,
-    state: tryons[d.id]?.status === "done" ? "ready" : ["failed", "suspect"].includes(tryons[d.id]?.status ?? "") ? "failed" : "now",
+    state:
+      tryons[d.id]?.status === "done"
+        ? "ready"
+        : ["failed", "suspect"].includes(tryons[d.id]?.status ?? "")
+          ? "failed"
+          : tryons[d.id]?.status === "queued"
+            ? "queued"
+            : "now",
   }));
   const ready = roomItems.filter((r) => r.state === "ready").length;
 
@@ -692,6 +715,18 @@ function DesignCard({
   const checking = needsCheck;
   const suspect = tryon?.status === "suspect" || (!!resultUrl && personCheck[resultUrl] === "failed");
   const ready = done && !checking && !suspect;
+
+  // Latency stage "shown": tell the server once, when the result is actually on screen.
+  const shownRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!ready || !tryon?.tryonId || shownRef.current === tryon.tryonId) return;
+    shownRef.current = tryon.tryonId;
+    api(`/api/tryons/${tryon.tryonId}/check`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ shown: true }),
+    });
+  }, [ready, tryon?.tryonId]);
   const measurements = custom
     ? { bust: Number(m.bust), waist: Number(m.waist), hip: Number(m.hip), length: Number(m.length) }
     : undefined;
@@ -780,7 +815,17 @@ function DesignCard({
           )}
         </>
       ) : (
-        <FittingRoom items={roomItems} garmentUrl={design.garmentUrl} deleteOn={deleteOn} onOpen={onOpen} />
+        <>
+          {tryon?.status === "queued" && (
+            <p role="status" className="body flex items-center gap-2">
+              <Loader />
+              {tryon.queue && tryon.queue.etaSeconds > 0
+                ? `You’re in the queue: about ${tryon.queue.etaSeconds} second${tryon.queue.etaSeconds === 1 ? "" : "s"}.`
+                : "You’re in the queue: starting now."}
+            </p>
+          )}
+          <FittingRoom items={roomItems} garmentUrl={design.garmentUrl} deleteOn={deleteOn} onOpen={onOpen} />
+        </>
       )}
 
       <div className="flex items-center justify-between gap-2">

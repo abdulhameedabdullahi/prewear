@@ -8,6 +8,7 @@ import { env } from "@/lib/env";
 import { activeProviderName, isMockJob, providerNamed } from "@/lib/tryon/provider";
 import type { TryonChecks } from "@/lib/tryon/pipeline";
 import { Monogram } from "@/components/pw/logo";
+import { latencySummary, type Timings } from "@/lib/tryon/latency";
 
 export const metadata: Metadata = { title: "Admin" };
 
@@ -37,6 +38,7 @@ const statusBadge: Record<string, string> = {
   failed: "pw-badge--error",
   suspect: "pw-badge--warning",
   pending: "pw-badge--neutral",
+  queued: "pw-badge--neutral",
 };
 
 /** Screen 16: provider, credits, latency, and the last try-ons with their checks. */
@@ -46,7 +48,7 @@ async function AdminStats() {
 
   const db = adminClient();
   const active = activeProviderName();
-  const [used, remaining, { data: recent }] = await Promise.all([
+  const [used, remaining, { data: recent }, { data: timed }] = await Promise.all([
     creditsUsed(),
     // Clothsy's balance whenever a key is set, even while the mock is active.
     env().CLOTHSY_API_KEY ? providerNamed("clothsy").credits!().catch(() => null) : Promise.resolve(null),
@@ -57,7 +59,16 @@ async function AdminStats() {
       )
       .order("created_at", { ascending: false })
       .limit(50),
+    // Real try-ons with stage timings, for p50/p90 per stage (sample data has none).
+    db
+      .from("tryons")
+      .select("timings")
+      .not("timings->accepted", "is", null)
+      .order("created_at", { ascending: false })
+      .limit(500),
   ]);
+  const stages = latencySummary(((timed ?? []) as { timings: Timings }[]).map((t) => t.timings));
+  const secs = (ms: number | null) => (ms == null ? "–" : ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
   const all = (recent ?? []) as unknown as Row[];
   const latencies = all.map((r) => r.latency_ms).filter((n): n is number => n != null).sort((a, b) => a - b);
   const p50 = latencies[Math.floor(latencies.length / 2)];
@@ -100,6 +111,34 @@ async function AdminStats() {
             Set by CLOTHSY_MOCK and CLOTHSY_API_KEY; read on every try-on, so a change applies without a restart.
           </p>
         </div>
+      </div>
+
+      <h2 className="h3">Where the time goes</h2>
+      <p className="body-sm -mt-4 text-muted">
+        Per stage, over the last {timed?.length ?? 0} real try-ons that reached Clothsy. “Clothsy processing” runs to the poll
+        that first saw the result, so it includes up to one poll interval (2.5 s).
+      </p>
+      <div className="pw-card overflow-x-auto">
+        <table className="body-sm w-full text-left tabular-nums">
+          <thead>
+            <tr className="text-muted">
+              <th className="px-4 py-2 font-medium">Stage</th>
+              <th className="px-4 py-2 font-medium">p50</th>
+              <th className="px-4 py-2 font-medium">p90</th>
+              <th className="px-4 py-2 font-medium">Try-ons</th>
+            </tr>
+          </thead>
+          <tbody>
+            {stages.map((s) => (
+              <tr key={s.label} className={`border-t border-line ${s.label === "Total" ? "font-semibold" : ""}`}>
+                <td className="px-4 py-2">{s.label}</td>
+                <td className="px-4 py-2">{secs(s.p50)}</td>
+                <td className="px-4 py-2">{secs(s.p90)}</td>
+                <td className="px-4 py-2">{s.n}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
 
       <h2 className="h3">Last {rows.length} try-ons</h2>

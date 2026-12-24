@@ -22,7 +22,7 @@ function useReducedMotion() {
   return reduced;
 }
 
-export type RoomItem = { id: string; title: string; state: "ready" | "now" | "failed" };
+export type RoomItem = { id: string; title: string; state: "ready" | "now" | "queued" | "failed" };
 
 /**
  * The 10–30 s wait while a try-on is made. A tacking stitch traces the frame and the
@@ -77,7 +77,14 @@ export function FittingRoom({
               <span>{it.title}</span>
             )}
             <span className="text-muted">
-              · {it.state === "ready" ? "ready" : it.state === "now" ? "dressing you now" : "didn’t work"}
+              ·{" "}
+              {it.state === "ready"
+                ? "ready"
+                : it.state === "now"
+                  ? "fitting you now"
+                  : it.state === "queued"
+                    ? "in the queue"
+                    : "didn’t work"}
             </span>
           </li>
         ))}

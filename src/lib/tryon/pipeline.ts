@@ -1,6 +1,6 @@
 import "server-only";
 import { adminClient, BUCKETS } from "@/lib/supabase/admin";
-import { logTryon, provider, providerFor, type ImageFile, type TryOnProvider } from "@/lib/tryon/provider";
+import { logTryon, provider, providerNamed, type ImageFile, type TryOnProvider } from "@/lib/tryon/provider";
 import { assertCanSpend } from "@/lib/tryon/credit-guard";
 import { toWatermarkedWebp } from "@/lib/images";
 import { HttpError } from "@/lib/http";
@@ -8,6 +8,18 @@ import { sniffImage } from "@/lib/images";
 import { checkTryonInputs, verifyResult, type Metrics, type ResultReport } from "@/lib/tryon/checks";
 import type { ProviderName } from "@/lib/tryon/provider";
 import type { Campaign, Design } from "@/lib/campaigns";
+import {
+  CLOTHSY_STARTS_PER_MINUTE,
+  DEFAULT_RETRY_AFTER_SECONDS,
+  MAX_START_ATTEMPTS,
+  START_BATCH,
+  START_WINDOW_MS,
+  STALE_CLAIM_SECONDS,
+  queueEtaSeconds,
+  retryDelayMs,
+} from "@/lib/tryon/queue";
+import { codeOf, GARMENT_REJECTED_MESSAGE, planFor, TRY_AGAIN_SHORTLY } from "@/lib/tryon/errors";
+import type { Stage, Timings } from "@/lib/tryon/latency";
 
 export type TryOnRow = {
   id: string;
@@ -15,11 +27,16 @@ export type TryOnRow = {
   photo_hash: string;
   design_id: string;
   clothsy_id: string | null;
-  status: "pending" | "done" | "failed" | "suspect";
+  status: "queued" | "pending" | "done" | "failed" | "suspect";
   result_path: string | null;
   error: string | null;
+  error_code: string | null;
   latency_ms: number | null;
   checks: TryonChecks | null;
+  idempotency_key: string | null;
+  attempts: number;
+  queued_at: string | null;
+  timings: Timings;
   created_at: string;
 };
 
@@ -34,7 +51,16 @@ export type TryonChecks = {
 
 export { SUSPECT_MESSAGE } from "@/lib/tryon/messages";
 
-type Photo = { id: string; shopper_id: string; storage_path: string; sha256: string };
+type Photo = {
+  id: string;
+  shopper_id: string;
+  storage_path: string;
+  sha256: string;
+  timings?: Timings | null;
+};
+
+/** Clothsy keeps uploaded images for 24 hours; reuse an id for a little less than that. */
+const IMAGE_ID_TTL_MS = 23 * 3_600_000;
 
 /** Read a stored image as bytes. The provider gets the bytes, never a link into our storage. */
 export async function downloadImage(bucket: string, path: string): Promise<ImageFile> {
@@ -57,17 +83,10 @@ export async function campaignGarments(campaignId: string): Promise<ImageFile[]>
   return Promise.all(paths.map((path) => downloadImage(BUCKETS.garments, path)));
 }
 
-/** Per request: download and upload the shopper's photo at most once, however many designs. */
-type Shared = { person(): Promise<ImageFile>; personImageId(p: TryOnProvider): Promise<string> };
-
-function shared(photo: Photo): Shared {
-  let person: Promise<ImageFile> | undefined;
-  let personImageId: Promise<string> | undefined;
-  const get = () => (person ??= downloadImage(BUCKETS.photos, photo.storage_path));
-  return {
-    person: get,
-    personImageId: (p) => (personImageId ??= get().then((img) => p.upload(img, "person"))),
-  };
+/** Record when stages happened (epoch ms). A stage already recorded keeps its first time. */
+export async function markStages(id: string, stages: Partial<Record<Stage, number>>) {
+  const { error } = await adminClient().rpc("tryon_mark", { tryon: id, patch: stages } as never);
+  if (error) console.error("[tryon] timing", error.message);
 }
 
 async function findCached(photoHash: string, designId: string) {
@@ -81,18 +100,34 @@ async function findCached(photoHash: string, designId: string) {
   return data;
 }
 
-async function startOne(campaign: Campaign, design: Design, photo: Photo, ctx: Shared, p: TryOnProvider): Promise<TryOnRow> {
+type Enqueued = { designId: string; tryonId: string | null; status: TryOnRow["status"]; error?: string; code?: string };
+
+/**
+ * Check one design's inputs and put it in the start queue. Nothing reaches Clothsy here: the queue
+ * starts it (pumpQueue) within the per-minute limit.
+ */
+async function enqueueOne(
+  campaign: Campaign,
+  design: Design & { tryon_blocked_reason?: string | null },
+  photo: Photo,
+  person: () => Promise<ImageFile>,
+  clickId: string,
+  p: TryOnProvider,
+): Promise<Enqueued> {
   const db = adminClient();
 
-  // F11 cache: never re-run a finished (or running) pair.
+  // F11 cache: never re-run a finished, running or queued pair.
   const cached = await findCached(photo.sha256, design.id);
-  if (cached) return cached;
+  if (cached) return { designId: design.id, tryonId: cached.id, status: cached.status };
 
+  if (design.tryon_blocked_reason) {
+    return { designId: design.id, tryonId: null, status: "failed", error: GARMENT_REJECTED_MESSAGE, code: "GARMENT_REJECTED" };
+  }
   if (!design.garment_image_path) throw new HttpError(409, "Design has no garment image", "NO_GARMENT");
 
   // Check the exact bytes the provider would get. A failure here costs nothing: no row, no credit.
-  const [person, garment] = await Promise.all([ctx.person(), downloadImage(BUCKETS.garments, design.garment_image_path)]);
-  const inputs = await checkTryonInputs(person.bytes, garment.bytes);
+  const [personImg, garment] = await Promise.all([person(), downloadImage(BUCKETS.garments, design.garment_image_path)]);
+  const inputs = await checkTryonInputs(personImg.bytes, garment.bytes);
   const stop = inputs.failures.find((f) => f.severity === "block");
   if (stop) {
     logTryon("refused", { designId: design.id, code: stop.code, metrics: inputs.metrics });
@@ -101,38 +136,34 @@ async function startOne(campaign: Campaign, design: Design, photo: Photo, ctx: S
 
   await assertCanSpend({ shopperId: photo.shopper_id, campaignId: campaign.id, campaignCap: campaign.tryon_cap });
 
+  const now = Date.now();
   const { data: row, error } = await db
     .from("tryons")
     .insert({
       photo_id: photo.id,
       photo_hash: photo.sha256,
       design_id: design.id,
-      status: "pending",
+      status: "queued",
+      queued_at: new Date(now).toISOString(),
+      // One key per shopper click and design, kept on the row and sent on every retry, so Clothsy
+      // never starts (or charges for) the same try-on twice. 8–128 chars of [A-Za-z0-9_-].
+      idempotency_key: `${clickId}_${design.id.slice(0, 8)}`,
+      timings: { ...(photo.timings ?? {}), checked: now },
       checks: { version: 1, provider: p.name, input: inputs.metrics } satisfies TryonChecks,
     } as never)
-    .select("*")
-    .single<TryOnRow>();
+    .select("id, status")
+    .single<{ id: string; status: TryOnRow["status"] }>();
   if (error) {
-    // Unique (photo_hash, design_id) race: someone else just started it.
+    // Unique (photo_hash, design_id) race: someone else just queued it.
     const again = await findCached(photo.sha256, design.id);
-    if (again) return again;
+    if (again) return { designId: design.id, tryonId: again.id, status: again.status };
     throw error;
   }
-
-  try {
-    const [personImageId, garmentImageId] = await Promise.all([ctx.personImageId(p), p.upload(garment, "garment")]);
-    const created = await p.create({ personImageId, garmentImageId, title: design.title, idempotencyKey: row.id });
-    await db.from("tryons").update({ clothsy_id: created.id } as never).eq("id", row.id);
-    return { ...row, clothsy_id: created.id };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Try-on could not start";
-    await db.from("tryons").update({ status: "failed", error: message, finished_at: new Date().toISOString() } as never).eq("id", row.id);
-    return { ...row, status: "failed", error: message };
-  }
+  return { designId: design.id, tryonId: row.id, status: row.status };
 }
 
-/** Start try-ons for every design in parallel. A failure on one never blocks the others. */
-export async function startTryons(campaign: Campaign, designs: Design[], photo: Photo) {
+/** Queue try-ons for every design, then start as many as the limit allows. One design's failure never blocks the others. */
+export async function startTryons(campaign: Campaign, designs: Design[], photo: Photo, clickId: string) {
   const p = provider();
   // The mock returns the garment as the "result": in production that would look like a broken
   // try-on, so only the seeded demo may use it there.
@@ -140,19 +171,150 @@ export async function startTryons(campaign: Campaign, designs: Design[], photo: 
     logTryon("refused", { reason: "MOCK_IN_PRODUCTION", campaignId: campaign.id });
     throw new HttpError(503, "Live try-ons aren’t switched on yet. Please try again later.", "MOCK_IN_PRODUCTION");
   }
-  const ctx = shared(photo);
-  const results = await Promise.allSettled(designs.map((d) => startOne(campaign, d, photo, ctx, p)));
-  return results.map((r, i) =>
+  let person: Promise<ImageFile> | undefined;
+  const getPerson = () => (person ??= downloadImage(BUCKETS.photos, photo.storage_path));
+  const results = await Promise.allSettled(designs.map((d) => enqueueOne(campaign, d, photo, getPerson, clickId, p)));
+  await pumpQueue();
+  return results.map((r, i): Enqueued =>
     r.status === "fulfilled"
-      ? { designId: designs[i].id, tryonId: r.value.id, status: r.value.status }
+      ? r.value
       : {
           designId: designs[i].id,
           tryonId: null,
-          status: "failed" as const,
+          status: "failed",
           error: r.reason instanceof HttpError ? r.reason.message : "Try-on could not start",
           code: r.reason instanceof HttpError ? r.reason.code : undefined,
         },
   );
+}
+
+/**
+ * Start queued try-ons, never more than CLOTHSY_STARTS_PER_MINUTE in a rolling minute. Called on
+ * every start request and every poll, so the queue moves while any shopper is waiting. The claim
+ * is a locked database function: concurrent requests share the one limit.
+ */
+export async function pumpQueue() {
+  const { data, error } = await adminClient().rpc("claim_tryon_starts", {
+    max_per_minute: CLOTHSY_STARTS_PER_MINUTE,
+    batch: START_BATCH,
+    stale_seconds: STALE_CLAIM_SECONDS,
+  } as never);
+  if (error) {
+    console.error("[tryon] queue claim", error.message);
+    return;
+  }
+  const ids = ((data ?? []) as (string | { claim_tryon_starts: string })[]).map((x) => (typeof x === "string" ? x : x.claim_tryon_starts));
+  await Promise.all(ids.map((id) => startClaimed(id).catch((e) => console.error("[tryon] start", id, e))));
+}
+
+/** The provider's image id for a stored image, uploading it only if we have no fresh one. */
+async function imageId(
+  p: TryOnProvider,
+  table: "photos" | "designs",
+  row: { id: string; clothsy_image_id?: string | null; clothsy_image_at?: string | null },
+  load: () => Promise<ImageFile>,
+  kind: "person" | "garment",
+) {
+  const fresh = row.clothsy_image_at && Date.now() - new Date(row.clothsy_image_at).getTime() < IMAGE_ID_TTL_MS;
+  if (p.name === "clothsy" && row.clothsy_image_id && fresh) return row.clothsy_image_id;
+  const id = await p.upload(await load(), kind);
+  if (p.name === "clothsy") {
+    await adminClient()
+      .from(table)
+      .update({ clothsy_image_id: id, clothsy_image_at: new Date().toISOString() } as never)
+      .eq("id", row.id);
+  }
+  return id;
+}
+
+/** Start one claimed try-on at the provider, and handle every error code (lib/tryon/errors.ts). */
+async function startClaimed(id: string) {
+  const db = adminClient();
+  const { data: row } = await db
+    .from("tryons")
+    .select(
+      "*, photos!inner(id, storage_path, deleted_at, clothsy_image_id, clothsy_image_at), designs!inner(id, title, garment_image_path, clothsy_image_id, clothsy_image_at)",
+    )
+    .eq("id", id)
+    .eq("status", "queued")
+    .maybeSingle();
+  if (!row) return;
+  type Joined = TryOnRow & {
+    photos: { id: string; storage_path: string; deleted_at: string | null; clothsy_image_id: string | null; clothsy_image_at: string | null };
+    designs: { id: string; title: string; garment_image_path: string; clothsy_image_id: string | null; clothsy_image_at: string | null };
+  };
+  const t = row as unknown as Joined;
+  const fail = (message: string, code: string) =>
+    db
+      .from("tryons")
+      .update({ status: "failed", error: message, error_code: code, claimed_at: null, finished_at: new Date().toISOString() } as never)
+      .eq("id", id)
+      .eq("status", "queued");
+  if (t.photos.deleted_at) return void (await fail("Your photo was deleted.", "PHOTO_DELETED"));
+
+  const p = providerNamed(t.checks?.provider ?? provider().name);
+  try {
+    const [personImageId, garmentImageId] = await Promise.all([
+      imageId(p, "photos", t.photos, () => downloadImage(BUCKETS.photos, t.photos.storage_path), "person"),
+      imageId(p, "designs", t.designs, () => downloadImage(BUCKETS.garments, t.designs.garment_image_path), "garment"),
+    ]);
+    await markStages(id, { requested: Date.now() });
+    const created = await p.create({ personImageId, garmentImageId, title: t.designs.title, idempotencyKey: t.idempotency_key ?? t.id });
+    await db
+      .from("tryons")
+      .update({ status: "pending", clothsy_id: created.id, claimed_at: null } as never)
+      .eq("id", id)
+      .eq("status", "queued");
+    await markStages(id, { accepted: Date.now() });
+  } catch (err) {
+    const code = codeOf(err);
+    const plan = planFor(code);
+    logTryon("start-error", { id, code, action: plan.action, attempt: t.attempts });
+    if (plan.action === "requeue") {
+      const after = (err as { retryAfter?: number }).retryAfter ?? DEFAULT_RETRY_AFTER_SECONDS;
+      // A rate-limit refusal isn't a real attempt: give it back.
+      await db
+        .from("tryons")
+        .update({ claimed_at: null, attempts: Math.max(0, t.attempts - 1), not_before: new Date(Date.now() + after * 1000).toISOString() } as never)
+        .eq("id", id);
+    } else if (plan.action === "retry") {
+      if (code === "INVALID_IMAGE_ID") {
+        // The cached upload expired at Clothsy: upload again next time.
+        await db.from("photos").update({ clothsy_image_id: null } as never).eq("id", t.photos.id);
+        await db.from("designs").update({ clothsy_image_id: null } as never).eq("id", t.designs.id);
+      }
+      if (t.attempts >= MAX_START_ATTEMPTS) await fail(TRY_AGAIN_SHORTLY, code);
+      else
+        await db
+          .from("tryons")
+          .update({ claimed_at: null, not_before: new Date(Date.now() + retryDelayMs(t.attempts)).toISOString() } as never)
+          .eq("id", id);
+    } else if (plan.action === "hide_design") {
+      // The garment image itself was refused: stop trying it for everyone, and tell the designer.
+      await db.from("designs").update({ tryon_blocked_reason: code, clothsy_image_id: null } as never).eq("id", t.designs.id);
+      await db
+        .from("tryons")
+        .update({ status: "failed", error: plan.message, error_code: code, claimed_at: null, finished_at: new Date().toISOString() } as never)
+        .eq("design_id", t.designs.id)
+        .eq("status", "queued");
+    } else {
+      await fail(plan.message, code);
+    }
+  }
+}
+
+/** Where a queued try-on stands: how many are ahead and about how long until it starts. */
+export async function queueInfo(row: Pick<TryOnRow, "status" | "queued_at">) {
+  if (row.status !== "queued" || !row.queued_at) return null;
+  const db = adminClient();
+  const since = new Date(Date.now() - START_WINDOW_MS).toISOString();
+  const [{ count: ahead }, { data: starts }] = await Promise.all([
+    db.from("tryons").select("id", { count: "exact", head: true }).eq("status", "queued").lt("queued_at", row.queued_at),
+    db.from("tryon_starts").select("at").gt("at", since),
+  ]);
+  const position = ahead ?? 0;
+  const recent = ((starts ?? []) as { at: string }[]).map((s) => new Date(s.at).getTime());
+  return { position, etaSeconds: queueEtaSeconds(position, recent, Date.now()) };
 }
 
 /**
@@ -171,35 +333,41 @@ async function referenceImages(row: TryOnRow): Promise<{ garment?: Buffer; perso
   return { person, garment };
 }
 
-/** Poll once. Only talks to the provider while the row is pending. */
+/** Poll once. Moves the queue, and only talks to the provider while the row is pending there. */
 export async function refreshTryon(id: string) {
   const db = adminClient();
+  await pumpQueue();
   const { data: row } = await db.from("tryons").select("*").eq("id", id).maybeSingle<TryOnRow>();
   if (!row) throw new HttpError(404, "Try-on not found", "NOT_FOUND");
   if (row.status !== "pending" || !row.clothsy_id) return row;
 
-  const p = providerFor(row.clothsy_id);
+  const p = providerNamed(row.clothsy_id.startsWith("mock_") ? "mock" : "clothsy");
+  const polledAt = Date.now();
+  if (!row.timings?.first_poll) await markStages(id, { first_poll: polledAt });
   const remote = await p.retrieve(row.clothsy_id);
   if (remote.status === "pending") return row;
+  await markStages(id, { ready: polledAt });
 
   const finishedAt = new Date();
   const latency = finishedAt.getTime() - new Date(row.created_at).getTime();
 
   if (remote.status === "failed" || !remote.resultUrl) {
     // Clothsy refunds failed try-ons, so nothing goes in the ledger.
+    const plan = planFor("TRYON_FAILED");
     await db
       .from("tryons")
-      .update({ status: "failed", error: remote.message ?? "Try-on failed", latency_ms: latency, finished_at: finishedAt.toISOString() } as never)
+      .update({ status: "failed", error: plan.message, error_code: "TRYON_FAILED", latency_ms: latency, finished_at: finishedAt.toISOString() } as never)
       .eq("id", id)
       .eq("status", "pending");
-    logTryon("finished", { id, provider: p.name, status: "failed", latency });
-    return { ...row, status: "failed" as const, error: remote.message ?? "Try-on failed" };
+    logTryon("finished", { id, provider: p.name, status: "failed", latency, message: remote.message ?? null });
+    return { ...row, status: "failed" as const, error: plan.message };
   }
 
   // Result URLs last 24 h: copy into private storage right away.
   const res = await fetch(remote.resultUrl);
   if (!res.ok) throw new HttpError(502, "Could not download the try-on result", "RESULT_FETCH");
   const raw = Buffer.from(await res.arrayBuffer());
+  await markStages(id, { downloaded: Date.now() });
 
   // "success" from the API isn't proof: check the bytes as received before anyone sees them.
   // The mock returns the garment by design, so its report is kept but never marks it suspect
@@ -228,6 +396,7 @@ export async function refreshTryon(id: string) {
     .eq("id", id)
     .eq("status", "pending")
     .select("id");
+  await markStages(id, { post_checked: Date.now() });
   if (updated && updated.length > 0 && p.name === "clothsy") {
     // Clothsy charged either way. "tryon.suspect" still counts towards the campaign and global
     // limits, but not the shopper's own cap (see credit-guard): a bad result isn't their fault.

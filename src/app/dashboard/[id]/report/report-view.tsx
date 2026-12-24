@@ -288,6 +288,12 @@ function DesignCard({
           )}
         </div>
 
+        {d.tryonBlocked && (
+          <Alert tone="error" title="Shoppers can’t try this on">
+            <p>The try-on service couldn’t use its photo. Replace it from the campaign page to turn try-ons back on.</p>
+          </Alert>
+        )}
+
         {!producing && !cancelled && (
           <p className="body flex flex-wrap items-baseline gap-2">
             <span>{d.verdict.reason}</span>

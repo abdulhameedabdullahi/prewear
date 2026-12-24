@@ -57,6 +57,7 @@ export async function buildReport(campaignId: string): Promise<Report> {
       id: d.id,
       title: d.title,
       status: d.status,
+      tryonBlocked: Boolean(d.tryon_blocked_reason),
       priceNgn: d.price_ngn,
       minOrder: d.min_order_pieces,
       breakEven: d.break_even_pieces,

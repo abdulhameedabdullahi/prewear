@@ -11,6 +11,8 @@ export type DesignStats = {
   id: string;
   title: string;
   status: DesignStatus;
+  /** Clothsy refused the garment photo (GARMENT_REJECTED): shoppers can't try it on. */
+  tryonBlocked: boolean;
   priceNgn: number;
   minOrder: number;
   breakEven: number;

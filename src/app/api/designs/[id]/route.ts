@@ -23,10 +23,16 @@ export const PATCH = handle(async (req: Request, ctx: RouteContext<"/api/designs
   const { id } = await ctx.params;
   const { supabase, user } = await designerFromRequest();
   const design = await ownDesign(supabase, id);
-  if (design.campaigns.status !== "draft") {
-    throw new HttpError(409, "Only designs in a draft campaign can be edited.", "NOT_DRAFT");
-  }
   const form = await req.formData();
+  // Live campaigns: only a garment photo Clothsy refused may be replaced (GARMENT_REJECTED), so
+  // try-ons work again. Nothing shoppers have answered about changes: they couldn't try it on.
+  const blocked = Boolean(design.tryon_blocked_reason);
+  if (design.campaigns.status !== "draft") {
+    if (!blocked || form.get("replaceGarmentOnly") !== "1") {
+      throw new HttpError(409, "Only designs in a draft campaign can be edited.", "NOT_DRAFT");
+    }
+    return replaceGarment(supabase, user.id, design, form.get("garment"));
+  }
   const fields = designFields.safeParse({
     title: form.get("title"),
     description: form.get("description") || undefined,
@@ -55,17 +61,12 @@ export const PATCH = handle(async (req: Request, ctx: RouteContext<"/api/designs
   let warnings: string[] = [];
   const upload = form.get("garment");
   if (upload instanceof File && upload.size > 0) {
-    const garment = await normaliseGarment(await readUpload(upload));
-    const file = await checkFile(garment, "garment");
-    const framing = file.ok ? await checkGarmentPhoto(garment) : null;
-    const failures = [...file.failures, ...(framing?.failures ?? [])];
-    const stop = failures.find((x) => x.severity === "block");
-    if (stop) throw new HttpError(422, stop.message, stop.code);
-    warnings = failures.map((x) => x.message);
-    const path = `${user.id}/${design.campaign_id}/${crypto.randomUUID()}.jpg`;
-    const up = await supabase.storage.from(BUCKETS.garments).upload(path, garment, { contentType: "image/jpeg" });
-    if (up.error) throw up.error;
-    update.garment_image_path = path;
+    const stored = await storeGarment(supabase, user.id, design.campaign_id, upload);
+    warnings = stored.warnings;
+    update.garment_image_path = stored.path;
+    // A new photo gets a fresh chance at Clothsy.
+    update.tryon_blocked_reason = null;
+    update.clothsy_image_id = null;
   }
 
   const { error } = await supabase.from("designs").update(update).eq("id", id);
@@ -75,3 +76,37 @@ export const PATCH = handle(async (req: Request, ctx: RouteContext<"/api/designs
   if (update.garment_image_path && old) await adminClient().storage.from(BUCKETS.garments).remove([old]);
   return json({ ok: true, warnings });
 });
+
+type Supabase = Awaited<ReturnType<typeof designerFromRequest>>["supabase"];
+
+/** Check and store a new garment photo; a blocking problem refuses it before it's stored. */
+async function storeGarment(supabase: Supabase, userId: string, campaignId: string, upload: File) {
+  const garment = await normaliseGarment(await readUpload(upload));
+  const file = await checkFile(garment, "garment");
+  const framing = file.ok ? await checkGarmentPhoto(garment) : null;
+  const failures = [...file.failures, ...(framing?.failures ?? [])];
+  const stop = failures.find((x) => x.severity === "block");
+  if (stop) throw new HttpError(422, stop.message, stop.code);
+  const path = `${userId}/${campaignId}/${crypto.randomUUID()}.jpg`;
+  const up = await supabase.storage.from(BUCKETS.garments).upload(path, garment, { contentType: "image/jpeg" });
+  if (up.error) throw up.error;
+  return { path, warnings: failures.map((x) => x.message) };
+}
+
+async function replaceGarment(
+  supabase: Supabase,
+  userId: string,
+  design: { id: string; campaign_id: string; garment_image_path?: unknown },
+  upload: FormDataEntryValue | null,
+) {
+  if (!(upload instanceof File) || upload.size === 0) throw new HttpError(422, "Choose a new garment photo", "NO_FILE");
+  const stored = await storeGarment(supabase, userId, design.campaign_id, upload);
+  const { error } = await supabase
+    .from("designs")
+    .update({ garment_image_path: stored.path, tryon_blocked_reason: null, clothsy_image_id: null })
+    .eq("id", design.id);
+  if (error) throw error;
+  const old = design.garment_image_path as string | null;
+  if (old) await adminClient().storage.from(BUCKETS.garments).remove([old]);
+  return json({ ok: true, warnings: stored.warnings });
+}

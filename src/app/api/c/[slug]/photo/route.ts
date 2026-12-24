@@ -30,6 +30,7 @@ async function photoProblems(clean: Buffer, campaignId: string): Promise<CheckFa
 
 /** F7 + F8: upload (already resized in the browser), strip EXIF, hash, store privately, quality check. */
 export const POST = handle(async (req: Request, ctx: RouteContext<"/api/c/[slug]/photo">) => {
+  const receivedAt = Date.now();
   const { slug } = await ctx.params;
   const campaign = await campaignBySlug(slug, { requireLive: true });
   const shopperId = await requireShopper(campaign.id);
@@ -37,6 +38,14 @@ export const POST = handle(async (req: Request, ctx: RouteContext<"/api/c/[slug]
   rateLimit(`photo-ip:${clientIp(req)}`, 20, 10 * 60_000);
 
   const form = await req.formData();
+  // Latency stage "submitted": when the shopper tapped, on the phone's clock, moved onto ours by
+  // the gap between the phone sending the request and us receiving it.
+  const tapped = Number(form.get("submittedAt"));
+  const sent = Number(form.get("sentAt"));
+  const submitted =
+    Number.isFinite(tapped) && Number.isFinite(sent) && tapped > 0 && sent >= tapped && sent - tapped < 120_000
+      ? receivedAt - (sent - tapped)
+      : receivedAt;
   const clean = await normalisePhoto(await readUpload(form.get("photo") as File | null));
   const problems = await photoProblems(clean, campaign.id);
   if (problems.length) {
@@ -53,7 +62,7 @@ export const POST = handle(async (req: Request, ctx: RouteContext<"/api/c/[slug]
 
   const { data, error } = await db
     .from("photos")
-    .insert({ shopper_id: shopperId, storage_path: path, sha256: hash } as never)
+    .insert({ shopper_id: shopperId, storage_path: path, sha256: hash, timings: { submitted, uploaded: Date.now() } } as never)
     .select("id")
     .single<{ id: string }>();
   if (error) throw error;

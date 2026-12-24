@@ -9,6 +9,7 @@ import type { Campaign, Design } from "@/lib/campaigns";
 import { CampaignBadge } from "@/components/pw/status";
 import { Alert } from "@/components/pw/brand";
 import { AddDesignForm } from "./add-design-form";
+import { ReplaceGarment } from "./replace-garment";
 import { PublishButton } from "./publish-button";
 import { ShareSheet } from "./share-sheet";
 
@@ -63,6 +64,18 @@ async function Editor({ params }: { params: PageProps<"/dashboard/[id]">["params
           {campaign.status === "draft" && <p>Edit the design below to change its colour, price or length, then publish.</p>}
         </Alert>
       )}
+
+      {designs
+        .filter((d) => d.tryon_blocked_reason)
+        .map((d) => (
+          <Alert key={d.id} tone="error" title={`Shoppers can’t try on ${d.title}`}>
+            <p>
+              The try-on service couldn’t use its photo. Shoppers still see the design and can reserve it, but they can’t try
+              it on. Upload a clearer photo: the garment alone, filling the frame, on a plain background.
+            </p>
+            <ReplaceGarment designId={d.id} />
+          </Alert>
+        ))}
 
       {campaign.status === "live" && <ShareSheet link={link} brand={campaign.brand_name} title={campaign.title} />}
 

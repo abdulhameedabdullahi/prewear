@@ -3,7 +3,7 @@ import { handle, json, parseJson } from "@/lib/http";
 import { adminClient } from "@/lib/supabase/admin";
 import { isMockJob, logTryon } from "@/lib/tryon/provider";
 import { shopperForTryon } from "@/lib/tryon/ownership";
-import { SUSPECT_MESSAGE, type TryonChecks } from "@/lib/tryon/pipeline";
+import { markStages, SUSPECT_MESSAGE, type TryonChecks } from "@/lib/tryon/pipeline";
 import { rateLimit } from "@/lib/rate-limit";
 
 type Row = { status: string; clothsy_id: string | null; checks: TryonChecks | null; photos: { storage_path: string } };
@@ -21,7 +21,16 @@ export const POST = handle(async (req: Request, ctx: RouteContext<"/api/tryons/[
   const { id } = await ctx.params;
   const shopperId = await shopperForTryon(id);
   rateLimit(`tryon-check:${shopperId}`, 30, 60_000);
-  const { personFound } = await parseJson(req, z.object({ personFound: z.boolean() }));
+  const { personFound, shown } = await parseJson(
+    req,
+    z.object({ personFound: z.boolean().optional(), shown: z.literal(true).optional() }),
+  );
+  // Latency stage "shown": the result is on the shopper's screen.
+  if (shown) {
+    await markStages(id, { shown: Date.now() });
+    return json({ ok: true });
+  }
+  if (personFound === undefined) return json({ ok: true });
 
   const db = adminClient();
   const { data: row } = await db
