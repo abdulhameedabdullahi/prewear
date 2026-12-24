@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { formatDate, formatNaira, formatNairaShort } from "@/lib/format";
-import { productionWhatsappLink, type DesignStats, type Report } from "@/lib/report";
-import { verdictHeadline, type VerdictKind } from "@/lib/verdict";
+import { formatNaira, formatNairaShort } from "@/lib/format";
+import { PRICE_RECHECK, cashGap, productionWhatsappLink, type DesignStats, type Report } from "@/lib/report";
+import { MIN_TRYONS_FOR_STATS, verdictHeadline, type VerdictKind } from "@/lib/verdict";
 import type { Depositor } from "@/app/api/designs/[id]/deposits/route";
 import { Alert, Loader } from "@/components/pw/brand";
 import { CheckIcon, DownloadIcon, MessageIcon, PrinterIcon } from "@/components/pw/icons";
@@ -73,7 +73,8 @@ export function ReportView({ campaignId }: { campaignId: string }) {
     );
   }
 
-  const deposits = report.designs.reduce((s, d) => s + d.deposits, 0);
+  const pieces = report.designs.reduce((s, d) => s + d.pieces, 0);
+  const depositors = report.designs.reduce((s, d) => s + d.depositors, 0);
   const committed = report.designs.reduce((s, d) => s + d.committedNgn, 0);
   const sample = report.sample;
 
@@ -85,12 +86,6 @@ export function ReportView({ campaignId }: { campaignId: string }) {
             This is the demo campaign. Its shoppers, answers and deposits are seeded examples, not real people. Every number
             marked “Sample data” comes from them.
           </p>
-          {report.verdictsAsOf && (
-            <p>
-              The demo stays open for visitors, so its verdicts are judged as they’d stand on its closing day,{" "}
-              {formatDate(report.verdictsAsOf)}. That’s when “Drop” can apply.
-            </p>
-          )}
         </Alert>
       )}
       {error && (
@@ -102,7 +97,7 @@ export function ReportView({ campaignId }: { campaignId: string }) {
       <Recommendation report={report} csvHref={`/api/campaigns/${campaignId}/export.csv`} />
 
       <section aria-label="Totals" className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <Metric label="Deposits" value={String(deposits)} sample={sample} />
+        <Metric label="Pieces reserved" value={`${pieces}`} note={`from ${depositors} ${depositors === 1 ? "person" : "people"}`} sample={sample} />
         <Metric label="Committed" value={formatNairaShort(committed)} sample={sample} />
         <Metric label="Link opens" value={String(report.linkOpens)} sample={sample} />
         <Metric label="Customers" value={String(report.shoppers)} sample={sample} />
@@ -148,9 +143,9 @@ function Recommendation({ report, csvHref }: { report: Report; csvHref: string }
   const active = report.designs.filter((d) => d.status !== "cancelled");
   const best = active[0];
   const next = active[1];
-  const met = best && best.deposits >= best.threshold;
+  const met = best && best.pieces >= best.target;
   const headline = verdictHeadline(report.designs);
-  const pct = best ? Math.min(100, Math.round((best.deposits / best.threshold) * 100)) : 0;
+  const pct = best ? Math.min(100, Math.round((best.pieces / best.target) * 100)) : 0;
 
   return (
     <section className="pw-rec" aria-live="polite">
@@ -169,8 +164,8 @@ function Recommendation({ report, csvHref }: { report: Report; csvHref: string }
           <p className="body-sm">Leading design: {best.title}</p>
           <div className="pw-rec__facts">
             <div>
-              <span className="numeral">{best.deposits}</span>
-              <p>confirmed deposits</p>
+              <span className="numeral">{best.pieces}</span>
+              <p>pieces reserved</p>
             </div>
             <div>
               <span className="numeral">{best.topSize ?? "–"}</span>
@@ -185,16 +180,16 @@ function Recommendation({ report, csvHref }: { report: Report; csvHref: string }
             <div
               className="pw-progress"
               role="progressbar"
-              aria-valuenow={best.deposits}
+              aria-valuenow={best.pieces}
               aria-valuemin={0}
-              aria-valuemax={best.threshold}
-              aria-label={`${best.title}: ${best.deposits} of ${best.threshold} deposits`}
+              aria-valuemax={best.target}
+              aria-label={`${best.title}: ${best.pieces} of ${best.target} pieces`}
             >
               <span style={{ width: `${pct}%` }} />
             </div>
             <p className="body-sm">
-              {best.deposits} of {best.threshold} deposits · {met ? "threshold met" : `${best.threshold - best.deposits} to go`} ·{" "}
-              {formatNaira(best.committedNgn)} committed
+              {best.pieces} of {best.target} pieces · {met ? "target met" : `${best.target - best.pieces} to go`} ·{" "}
+              {formatNaira(best.committedNgn)} collected
             </p>
           </div>
         </>
@@ -205,7 +200,7 @@ function Recommendation({ report, csvHref }: { report: Report; csvHref: string }
         </a>
         {next && (
           <span className="body-sm">
-            Next: {next.title}, {next.deposits} deposit{next.deposits === 1 ? "" : "s"}
+            Next: {next.title}, {next.pieces} piece{next.pieces === 1 ? "" : "s"}
           </span>
         )}
       </div>
@@ -213,7 +208,7 @@ function Recommendation({ report, csvHref }: { report: Report; csvHref: string }
   );
 }
 
-function Metric({ label, value, sample }: { label: string; value: string; sample: boolean }) {
+function Metric({ label, value, note, sample }: { label: string; value: string; note?: string; sample: boolean }) {
   return (
     <div className="pw-card">
       <div className="pw-card__body p-5!">
@@ -222,6 +217,7 @@ function Metric({ label, value, sample }: { label: string; value: string; sample
           <SampleTag show={sample} />
         </span>
         <span className="numeral">{value}</span>
+        {note && <span className="body-sm text-muted">{note}</span>}
       </div>
     </div>
   );
@@ -256,14 +252,21 @@ function DesignCard({
   const producing = d.status === "producing";
   const cancelled = d.status === "cancelled";
   const recommended = actionFor[d.verdict.kind];
-  const others = (["make", "change", "drop"] as Action[]).filter((a) => a !== recommended);
-  const pct = Math.min(100, Math.round((d.deposits / d.threshold) * 100));
+  // "Target at risk" suggests Change or Drop, so both are shown straight away.
+  const suggested: Action[] = recommended ? [recommended] : d.verdict.kind === "at_risk" ? ["change", "drop"] : [];
+  const others = (["make", "change", "drop"] as Action[]).filter((a) => !suggested.includes(a));
+  const pct = Math.min(100, Math.round((d.pieces / d.target) * 100));
+  const showCashGap = producing || (!cancelled && d.verdict.kind === "make");
+  // Reaction statistics need MIN_TRYONS_FOR_STATS valid try-ons; deposits always show.
   const funnel = [
-    [d.tryons, "tried on"],
-    [d.buy, "would buy"],
-    [d.maybe, "maybe"],
-    [d.no, "not for me"],
-    [d.deposits, "deposits"],
+    [d.tryons, "valid try-ons"],
+    ...(d.statsEnough
+      ? ([
+          [d.buy, "would buy"],
+          [d.maybe, "maybe"],
+          [d.no, "not for me"],
+        ] as const)
+      : []),
   ] as const;
 
   return (
@@ -300,7 +303,7 @@ function DesignCard({
           <p className="body-sm">{d.effect.summary}</p>
         </div>
 
-        <dl className="body-sm grid grid-cols-3 gap-2 sm:grid-cols-5">
+        <dl className="body-sm grid grid-cols-3 gap-2 sm:grid-cols-4">
           {funnel.map(([n, label]) => (
             <div key={label} className="flex flex-col-reverse">
               <dt className="text-muted">{label}</dt>
@@ -308,19 +311,35 @@ function DesignCard({
             </div>
           ))}
         </dl>
+        {!d.statsEnough && (
+          <p className="body-sm text-muted">
+            Not enough data yet for the reaction statistics: {d.tryons} of {MIN_TRYONS_FOR_STATS} valid try-ons.
+          </p>
+        )}
+        <dl className="body-sm grid grid-cols-2 gap-2">
+          <div className="flex flex-col-reverse">
+            <dt className="text-muted">pieces reserved (of {d.target})</dt>
+            <dd className="h4 tabular-nums">{d.pieces}</dd>
+          </div>
+          <div className="flex flex-col-reverse">
+            <dt className="text-muted">{d.depositors === 1 ? "person" : "people"} with deposits</dt>
+            <dd className="h4 tabular-nums">{d.depositors}</dd>
+          </div>
+        </dl>
         <div
           className="pw-progress"
           role="progressbar"
-          aria-valuenow={d.deposits}
+          aria-valuenow={d.pieces}
           aria-valuemin={0}
-          aria-valuemax={d.threshold}
-          aria-label={`${d.deposits} of ${d.threshold} deposits`}
+          aria-valuemax={d.target}
+          aria-label={`${d.pieces} of ${d.target} pieces`}
         >
           <span style={{ width: `${pct}%` }} />
         </div>
         <p className="body-sm flex flex-wrap items-center gap-x-1 gap-y-1 text-muted">
           <span>
-            {d.deposits} of {d.threshold} deposits to produce · {formatNaira(d.committedNgn)} committed
+            {d.pieces} of {d.target} pieces to produce (minimum order {d.minOrder}, break-even {d.breakEven}) ·{" "}
+            {formatNaira(d.committedNgn)} collected
             {d.topSize ? ` · mostly ${d.topSize}` : ""}
             {d.topColour ? ` in ${d.topColour}` : ""}
             {d.customCount ? ` · ${d.customCount} made to measure` : ""}
@@ -328,19 +347,38 @@ function DesignCard({
           <SampleTag show={sample} />
         </p>
 
+        {showCashGap && (
+          <div className="flex flex-col gap-1 rounded-md border border-line p-3">
+            <span className="flex flex-wrap items-center gap-2">
+              <span className="overline text-muted">Cash gap</span>
+              <SampleTag show={sample} />
+            </span>
+            <p className="body">{cashGap(d)}</p>
+            <p className="body-sm text-muted">{PRICE_RECHECK}</p>
+          </div>
+        )}
+
         {producing && <ProductionPanel designId={d.id} csvHref={csvHref} refresh={report} />}
         {cancelled && <RefundPanel designId={d.id} refresh={report} />}
 
         {!producing && !cancelled && (
           <div className="flex flex-col gap-2 print:hidden">
-            {recommended && (
-              <button className={`pw-btn ${actionClass[recommended]} self-start`} onClick={() => onAction(recommended)}>
-                {actionLabel[recommended]}
-              </button>
+            {suggested.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {suggested.map((a) => (
+                  <button
+                    key={a}
+                    className={`pw-btn ${recommended ? actionClass[a] : a === "drop" ? "pw-btn--destructive" : "pw-btn--secondary"}`}
+                    onClick={() => onAction(a)}
+                  >
+                    {actionLabel[a]}
+                  </button>
+                ))}
+              </div>
             )}
             <details className="body-sm">
               <summary className="cursor-pointer text-muted">
-                {recommended ? "Decide differently" : "Decide now anyway"}
+                {suggested.length ? "Decide differently" : "Decide now anyway"}
               </summary>
               <div className="mt-2 flex flex-wrap gap-2">
                 {others.map((a) => (
@@ -380,9 +418,9 @@ function ProductionPanel({ designId, csvHref, refresh }: { designId: string; csv
         <a className="pw-btn pw-btn--secondary" href={csvHref}>
           <DownloadIcon /> Production sheet (CSV)
         </a>
-        <button className="pw-btn pw-btn--secondary" onClick={() => window.print()}>
-          <PrinterIcon /> Print
-        </button>
+        <a className="pw-btn pw-btn--secondary" href={csvHref.replace(/\/api\/campaigns\/([^/]+)\/export\.csv$/, "/dashboard/$1/production")}>
+          <PrinterIcon /> Printable sheet
+        </a>
       </div>
       <h4 className="h4">Tell your depositors</h4>
       <p className="body-sm text-muted">Each button opens WhatsApp with the message ready. Nothing is sent until you press send.</p>
@@ -405,7 +443,14 @@ function ProductionPanel({ designId, csvHref, refresh }: { designId: string; csv
                 <span className="flex flex-col">
                   <span className="body">{p.name ?? "Customer"}</span>
                   <span className="body-sm text-muted">
-                    {[formatNaira(p.amountNgn), p.custom ? "Made to measure" : p.size, p.colour].filter(Boolean).join(" · ")}
+                    {[
+                      `${p.quantity} piece${p.quantity === 1 ? "" : "s"}`,
+                      formatNaira(p.amountNgn),
+                      p.custom ? "Made to measure" : p.size,
+                      p.colour,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
                   </span>
                 </span>
                 {href ? (
@@ -486,7 +531,7 @@ function ConfirmDialog({
   let confirm = "";
   if (pending) {
     const { design: d, action } = pending;
-    const deps = `${d.deposits} deposit${d.deposits === 1 ? "" : "s"}`;
+    const deps = `${d.pieces} reserved piece${d.pieces === 1 ? "" : "s"} from ${d.depositors} ${d.depositors === 1 ? "person" : "people"}`;
     if (action === "make") {
       title = `Make ${d.title}?`;
       confirm = "Mark as In production";
@@ -497,11 +542,11 @@ function ConfirmDialog({
       ];
     } else if (action === "drop") {
       title = `Drop ${d.title}?`;
-      confirm = d.deposits ? `Drop and refund ${formatNaira(d.committedNgn)}` : "Drop it";
+      confirm = d.depositors ? `Drop and refund ${formatNaira(d.committedNgn)}` : "Drop it";
       points = [
-        d.deposits ? (
+        d.depositors ? (
           <>
-            Refunds {d.deposits === 1 ? "the 1 deposit" : `all ${deps}`}, <strong>{formatNaira(d.committedNgn)}</strong> in total, through Paystack (test mode).
+            Refunds every deposit on it ({deps}), <strong>{formatNaira(d.committedNgn)}</strong> in total, through Paystack (test mode).
             {report.sample && " These are sample deposits, so no money moves."}
           </>
         ) : (

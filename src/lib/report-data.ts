@@ -2,7 +2,7 @@ import "server-only";
 import { adminClient } from "@/lib/supabase/admin";
 import type { Campaign, Design } from "@/lib/campaigns";
 import { tryonEffect, type AfterChoice, type BeforeChoice, type DesignStats, type Report } from "@/lib/report";
-import { verdictFor } from "@/lib/verdict";
+import { MIN_TRYONS_FOR_STATS, targetOf, verdictFor } from "@/lib/verdict";
 
 const top = (values: (string | null)[]) => {
   const counts = new Map<string, number>();
@@ -11,7 +11,7 @@ const top = (values: (string | null)[]) => {
 };
 
 /** Deposits are the main signal; reactions are secondary (PRD: Risks). */
-const scoreOf = (s: Pick<DesignStats, "deposits" | "buy" | "maybe">) => s.deposits * 10 + s.buy * 2 + s.maybe * 0.5;
+const scoreOf = (s: Pick<DesignStats, "pieces" | "buy" | "maybe">) => s.pieces * 10 + s.buy * 2 + s.maybe * 0.5;
 
 export async function buildReport(campaignId: string): Promise<Report> {
   const db = adminClient();
@@ -27,15 +27,26 @@ export async function buildReport(campaignId: string): Promise<Report> {
   const [{ data: tryons }, { data: reactions }, { data: preorders }] = await Promise.all([
     db.from("tryons").select("design_id, photos!inner(shopper_id)").in("design_id", ids).eq("status", "done"),
     db.from("reactions").select("design_id, choice, before_choice").in("design_id", ids),
-    db.from("preorders").select("design_id, amount_ngn, colour, size, measurements").in("design_id", ids).eq("status", "paid"),
+    // "paid" excludes refunded deposits, which move to "refunded".
+    db
+      .from("preorders")
+      .select("shopper_id, design_id, amount_ngn, quantity, colour, size, measurements")
+      .in("design_id", ids)
+      .eq("status", "paid"),
   ]);
 
   type T = { design_id: string; photos: { shopper_id: string } };
   type R = { design_id: string; choice: AfterChoice | null; before_choice: BeforeChoice | null };
-  type P = { design_id: string; amount_ngn: number; colour: string | null; size: string | null; measurements: unknown };
-  const timing = { status: campaign!.status, closesAt: campaign!.closes_at };
-  // Demo only: judge as on closing day (see Report.verdictsAsOf). Real campaigns: now.
-  const asOf = campaign!.is_demo && campaign!.status !== "closed" ? new Date(campaign!.closes_at) : null;
+  type P = {
+    shopper_id: string;
+    design_id: string;
+    amount_ngn: number;
+    quantity: number;
+    colour: string | null;
+    size: string | null;
+    measurements: unknown;
+  };
+  const timing = { status: campaign!.status, closesAt: campaign!.closes_at, startedAt: campaign!.published_at };
 
   const stats: DesignStats[] = list.map((d) => {
     const rs = ((reactions ?? []) as R[]).filter((r) => r.design_id === d.id);
@@ -47,12 +58,17 @@ export async function buildReport(campaignId: string): Promise<Report> {
       title: d.title,
       status: d.status,
       priceNgn: d.price_ngn,
-      threshold: d.threshold,
+      minOrder: d.min_order_pieces,
+      breakEven: d.break_even_pieces,
+      target: targetOf({ minOrder: d.min_order_pieces, breakEven: d.break_even_pieces }),
+      moneyNeededNgn: d.money_needed_ngn,
       tryons: triedOn.size,
+      statsEnough: triedOn.size >= MIN_TRYONS_FOR_STATS,
       buy: rs.filter((r) => r.choice === "buy").length,
       maybe: rs.filter((r) => r.choice === "maybe").length,
       no: rs.filter((r) => r.choice === "no").length,
-      deposits: ps.length,
+      pieces: ps.reduce((sum, p) => sum + p.quantity, 0),
+      depositors: new Set(ps.map((p) => p.shopper_id)).size,
       committedNgn: ps.reduce((sum, p) => sum + p.amount_ngn, 0),
       topSize: top(ps.map((p) => p.size)),
       topColour: top(ps.map((p) => p.colour)),
@@ -60,7 +76,7 @@ export async function buildReport(campaignId: string): Promise<Report> {
       score: 0,
       effect: tryonEffect(rs.map((r) => ({ before: r.before_choice, after: r.choice }))),
     };
-    return { ...s, score: scoreOf(s), verdict: verdictFor(s, timing, asOf ?? new Date()) };
+    return { ...s, score: scoreOf(s), verdict: verdictFor(s, timing) };
   });
 
   stats.sort((a, b) => b.score - a.score);
@@ -70,28 +86,16 @@ export async function buildReport(campaignId: string): Promise<Report> {
     designs: stats,
     recommendation: recommend(stats),
     sample: campaign!.is_demo,
-    verdictsAsOf: asOf?.toISOString() ?? null,
     campaign: { title: campaign!.title, brand: campaign!.brand_name, status: campaign!.status, closesAt: campaign!.closes_at },
   };
 }
 
-/** F16: one plain sentence, e.g. "Make Ankara wrap dress first: 14 deposits, mostly M in emerald." */
+/** F16: one plain sentence, used when nothing has a signal yet. */
 export function recommend(ranked: DesignStats[]): string {
-  const active = ranked.filter((d) => d.status !== "cancelled");
-  const best = active[0];
+  const best = ranked.filter((d) => d.status !== "cancelled")[0];
   if (!best || best.score === 0) return "Not enough signal yet. Share the link again on WhatsApp to get more try-ons.";
-
-  const detail: string[] = [];
-  if (best.deposits > 0) {
-    const mostly = [best.topSize, best.topColour && `in ${best.topColour}`].filter(Boolean).join(" ");
-    detail.push(`${best.deposits} deposit${best.deposits === 1 ? "" : "s"}${mostly ? `, mostly ${mostly}` : ""}`);
-  } else {
-    detail.push(`${best.buy} "I'd buy this" but no deposits yet`);
-  }
-  const verdict = best.deposits >= best.threshold ? "Make" : "Lead with";
-  let sentence = `${verdict} ${best.title} first: ${detail.join("")}.`;
-  if (best.deposits < best.threshold) sentence += ` It needs ${best.threshold - best.deposits} more to reach your threshold.`;
-  return sentence;
+  const mostly = [best.topSize, best.topColour && `in ${best.topColour}`].filter(Boolean).join(" ");
+  return `${best.title} leads with ${best.pieces} piece${best.pieces === 1 ? "" : "s"} reserved${mostly ? `, mostly ${mostly}` : ""}, of a target of ${best.target}.`;
 }
 
 /**

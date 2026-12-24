@@ -654,6 +654,8 @@ function DesignCard({
   const [choice, setChoice] = useState<Choice | null>(null);
   const [colour, setColour] = useState(design.colourways[0] ?? "");
   const [size, setSize] = useState(design.sizes[0] ?? "");
+  const [quantity, setQuantity] = useState(1);
+  const depositToday = design.depositNgn * quantity;
   const [custom, setCustom] = useState(false);
   const [m, setM] = useState({ bust: "", waist: "", hip: "", length: "" });
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -716,6 +718,7 @@ function DesignCard({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         designId: design.id,
+        quantity,
         name: f.get("name"),
         phone: (f.get("phone") as string) || undefined,
         email: (f.get("email") as string) || undefined,
@@ -878,6 +881,17 @@ function DesignCard({
             </div>
           </fieldset>
 
+          <fieldset className="flex flex-col gap-2">
+            <legend className="pw-label mb-2">How many pieces?</legend>
+            <div className="pw-chips">
+              {[1, 2, 3, 4, 5].map((n) => (
+                <button key={n} type="button" className="pw-chip" aria-pressed={quantity === n} onClick={() => setQuantity(n)}>
+                  {n}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+
           {custom && (
             <div className="pw-card">
               <div className="pw-card__body gap-3.5! p-5!">
@@ -924,16 +938,16 @@ function DesignCard({
           <span aria-hidden="true" className="pw-stitch pw-stitch--line" />
           <div className="flex flex-col gap-2">
             <div className="body flex justify-between">
-              <span className="text-muted">Full price</span>
-              <span>{formatNaira(design.priceNgn)}</span>
+              <span className="text-muted">Full price{quantity > 1 ? ` (${quantity} × ${formatNaira(design.priceNgn)})` : ""}</span>
+              <span>{formatNaira(design.priceNgn * quantity)}</span>
             </div>
             <div className="h4 flex justify-between">
               <span>Deposit today ({depositPct}%)</span>
-              <span>{formatNaira(design.depositNgn)}</span>
+              <span>{formatNaira(depositToday)}</span>
             </div>
             <div className="body-sm flex justify-between">
               <span className="text-muted">Balance when it’s made</span>
-              <span>{formatNaira(design.priceNgn - design.depositNgn)}</span>
+              <span>{formatNaira((design.priceNgn - design.depositNgn) * quantity)}</span>
             </div>
           </div>
 
@@ -953,7 +967,7 @@ function DesignCard({
 
           <Alert tone="info" title="Fully refundable">
             <p>
-              If this design isn’t produced, your {formatNaira(design.depositNgn)} goes back to the card or account you
+              If this design isn’t produced, your {formatNaira(depositToday)} goes back to the card or account you
               paid with. The preview shows the style, not the exact fit or fabric.
             </p>
           </Alert>
@@ -964,7 +978,7 @@ function DesignCard({
           )}
           <button className="pw-btn pw-btn--primary pw-btn--block" disabled={paying} aria-busy={paying}>
             {paying && <Loader />}
-            Pay {formatNaira(design.depositNgn)} deposit
+            Pay {formatNaira(depositToday)} deposit
           </button>
           <p className="caption flex items-center justify-center gap-1.5 text-muted">
             <LockIcon className="size-4" /> Secured by Paystack. PreWear never sees your card details.

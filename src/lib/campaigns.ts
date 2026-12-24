@@ -14,6 +14,7 @@ export type Campaign = {
   photo_retention_days: number;
   tryon_cap: number;
   is_demo: boolean;
+  published_at: string | null;
 };
 
 export type Design = {
@@ -27,7 +28,12 @@ export type Design = {
   colourways: string[];
   sizes: string[];
   allows_custom: boolean;
-  threshold: number;
+  /** Smallest run the tailor or manufacturer will make. */
+  min_order_pieces: number;
+  /** Pieces to sell to cover costs. target = max(min order, break-even). */
+  break_even_pieces: number;
+  /** Optional: money needed before production can start; used only for the cash gap. */
+  money_needed_ngn: number | null;
   status: "active" | "producing" | "cancelled";
   /** Set on the v2 copy a CHANGE creates: the original design, and the verdict reason to pin. */
   revised_from: string | null;

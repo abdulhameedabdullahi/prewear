@@ -16,7 +16,7 @@ const splitList = (v: FormDataEntryValue | null) =>
 
 /**
  * Edit a design while its campaign is still a draft (e.g. the v2 copy a CHANGE creates): its
- * name, description, price, colours, sizes, threshold and, optionally, a new garment photo.
+ * name, description, price, colours, sizes, production numbers and, optionally, a new garment photo.
  * Live campaigns can't be edited: shoppers' answers would no longer match what they saw.
  */
 export const PATCH = handle(async (req: Request, ctx: RouteContext<"/api/designs/[id]">) => {
@@ -34,7 +34,9 @@ export const PATCH = handle(async (req: Request, ctx: RouteContext<"/api/designs
     colourways: splitList(form.get("colourways")),
     sizes: splitList(form.get("sizes")),
     allowsCustom: form.get("allowsCustom") === "on" || form.get("allowsCustom") === "true",
-    threshold: form.get("threshold") || undefined,
+    minOrderPieces: form.get("minOrderPieces") || undefined,
+    breakEvenPieces: form.get("breakEvenPieces") || undefined,
+    moneyNeededNgn: String(form.get("moneyNeededNgn") ?? "").replace(/\D/g, "") || undefined,
   });
   if (!fields.success) throw new HttpError(422, fields.error.issues[0]?.message ?? "Invalid design", "INVALID");
   const f = fields.data;
@@ -45,7 +47,9 @@ export const PATCH = handle(async (req: Request, ctx: RouteContext<"/api/designs
     colourways: f.colourways,
     sizes: f.sizes,
     allows_custom: f.allowsCustom,
-    threshold: f.threshold,
+    min_order_pieces: f.minOrderPieces,
+    break_even_pieces: f.breakEvenPieces,
+    money_needed_ngn: f.moneyNeededNgn ?? null,
   };
 
   let warnings: string[] = [];

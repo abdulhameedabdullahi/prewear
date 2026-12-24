@@ -16,7 +16,9 @@ export type EditableDesign = {
   colourways: string[];
   sizes: string[];
   allows_custom: boolean;
-  threshold: number;
+  min_order_pieces: number;
+  break_even_pieces: number;
+  money_needed_ngn: number | null;
 };
 
 export function AddDesignForm({
@@ -34,6 +36,7 @@ export function AddDesignForm({
   const [warnings, setWarnings] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [price, setPrice] = useState(design ? withCommas(String(design.price_ngn)) : "");
+  const [moneyNeeded, setMoneyNeeded] = useState(design?.money_needed_ngn != null ? withCommas(String(design.money_needed_ngn)) : "");
   const editing = Boolean(design);
   const [fileName, setFileName] = useState("");
 
@@ -42,6 +45,7 @@ export function AddDesignForm({
     const form = e.currentTarget;
     const data = new FormData(form);
     data.set("priceNgn", price.replace(/\D/g, ""));
+    data.set("moneyNeededNgn", moneyNeeded.replace(/\D/g, ""));
     setBusy(true);
     setError("");
     setWarnings([]);
@@ -55,6 +59,7 @@ export function AddDesignForm({
     if (!editing) {
       form.reset();
       setPrice("");
+      setMoneyNeeded("");
     }
     setFileName("");
     router.refresh();
@@ -106,29 +111,72 @@ export function AddDesignForm({
             defaultValue={design?.description ?? undefined}
           />
         </label>
-        <div className="grid grid-cols-2 gap-4">
+        <label className="pw-field">
+          <span className="pw-label">Price</span>
+          <div className="pw-affix pw-affix--pre">
+            <span>₦</span>
+            <input
+              className="pw-input"
+              inputMode="numeric"
+              required
+              placeholder="45,000"
+              value={price}
+              onChange={(e) => setPrice(withCommas(e.target.value.replace(/\D/g, "").slice(0, 8)))}
+            />
+          </div>
+        </label>
+        <fieldset className="flex flex-col gap-3">
+          <legend className="pw-label mb-1">When can you make it?</legend>
+          <p className="pw-help -mt-1">We recommend making it once reservations reach the larger of these two numbers.</p>
+          <div className="grid grid-cols-2 gap-4">
+            <label className="pw-field">
+              <span className="pw-label">Minimum order</span>
+              <div className="pw-affix pw-affix--suf">
+                <input
+                  name="minOrderPieces"
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  defaultValue={design?.min_order_pieces ?? 10}
+                  className="pw-input pr-16!"
+                  required
+                />
+                <span>pieces</span>
+              </div>
+              <p className="pw-help">The smallest run your tailor or manufacturer will make.</p>
+            </label>
+            <label className="pw-field">
+              <span className="pw-label">Break-even</span>
+              <div className="pw-affix pw-affix--suf">
+                <input
+                  name="breakEvenPieces"
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  defaultValue={design?.break_even_pieces ?? 10}
+                  className="pw-input pr-16!"
+                  required
+                />
+                <span>pieces</span>
+              </div>
+              <p className="pw-help">How many you must sell to cover your costs.</p>
+            </label>
+          </div>
           <label className="pw-field">
-            <span className="pw-label">Price</span>
+            <span className="pw-label">Money needed before production (optional)</span>
             <div className="pw-affix pw-affix--pre">
               <span>₦</span>
               <input
                 className="pw-input"
                 inputMode="numeric"
-                required
-                placeholder="45,000"
-                value={price}
-                onChange={(e) => setPrice(withCommas(e.target.value.replace(/\D/g, "").slice(0, 8)))}
+                placeholder="429,000"
+                value={moneyNeeded}
+                onChange={(e) => setMoneyNeeded(withCommas(e.target.value.replace(/\D/g, "").slice(0, 10)))}
               />
             </div>
+            <p className="pw-help">Fabric, tailoring and other costs you pay up front. Used only to show your cash gap.</p>
           </label>
-          <label className="pw-field">
-            <span className="pw-label">Make at</span>
-            <div className="pw-affix pw-affix--suf">
-              <input name="threshold" type="number" inputMode="numeric" min={1} defaultValue={design?.threshold ?? 10} className="pw-input pr-24!" required />
-              <span>deposits</span>
-            </div>
-          </label>
-        </div>
+        </fieldset>
         <label className="pw-field">
           <span className="pw-label">Colourways</span>
           <input

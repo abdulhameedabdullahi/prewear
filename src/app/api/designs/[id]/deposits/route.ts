@@ -8,6 +8,7 @@ export type Depositor = {
   phone: string | null;
   email: string | null;
   amountNgn: number;
+  quantity: number;
   colour: string | null;
   size: string | null;
   custom: boolean;
@@ -24,7 +25,7 @@ export const GET = handle(async (_req: Request, ctx: RouteContext<"/api/designs/
   // RLS: designers read pre-orders on their own designs and those shoppers' contact details.
   const { data, error } = await supabase
     .from("preorders")
-    .select("id, amount_ngn, colour, size, measurements, status, refund_requested_at, refund_error, paid_at, shoppers(name, phone, email)")
+    .select("id, amount_ngn, quantity, colour, size, measurements, status, refund_requested_at, refund_error, paid_at, shoppers(name, phone, email)")
     .eq("design_id", id)
     .in("status", ["paid", "refunded"])
     .order("paid_at");
@@ -33,6 +34,7 @@ export const GET = handle(async (_req: Request, ctx: RouteContext<"/api/designs/
   type Row = {
     id: string;
     amount_ngn: number;
+    quantity: number;
     colour: string | null;
     size: string | null;
     measurements: unknown;
@@ -47,6 +49,7 @@ export const GET = handle(async (_req: Request, ctx: RouteContext<"/api/designs/
     phone: r.shoppers?.phone ?? null,
     email: r.shoppers?.email ?? null,
     amountNgn: r.amount_ngn,
+    quantity: r.quantity,
     colour: r.colour,
     size: r.size,
     custom: Boolean(r.measurements),

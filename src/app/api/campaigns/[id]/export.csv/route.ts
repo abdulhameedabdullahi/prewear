@@ -9,6 +9,7 @@ const cell = (v: unknown) => {
 
 type Row = {
   amount_ngn: number;
+  quantity: number;
   colour: string | null;
   size: string | null;
   measurements: Record<string, number> | null;
@@ -27,7 +28,7 @@ export const GET = handle(async (_req: Request, ctx: RouteContext<"/api/campaign
   const { data, error } = await supabase
     .from("preorders")
     .select(
-      "amount_ngn, colour, size, measurements, paid_at, designs!inner(title, campaign_id, status), shoppers!inner(name, phone, email)",
+      "amount_ngn, quantity, colour, size, measurements, paid_at, designs!inner(title, campaign_id, status), shoppers!inner(name, phone, email)",
     )
     .eq("designs.campaign_id", id)
     .neq("designs.status", "cancelled")
@@ -37,6 +38,7 @@ export const GET = handle(async (_req: Request, ctx: RouteContext<"/api/campaign
 
   const header = [
     "Design",
+    "Pieces",
     "Colour",
     "Size",
     "Bust (in)",
@@ -52,6 +54,7 @@ export const GET = handle(async (_req: Request, ctx: RouteContext<"/api/campaign
   const lines = ((data ?? []) as unknown as Row[]).map((r) =>
     [
       r.designs.title,
+      r.quantity,
       r.colour,
       r.measurements ? "Custom" : r.size,
       r.measurements?.bust,

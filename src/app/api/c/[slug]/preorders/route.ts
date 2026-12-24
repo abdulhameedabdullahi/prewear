@@ -35,7 +35,8 @@ export const POST = handle(async (req: Request, ctx: RouteContext<"/api/c/[slug]
     .update({ name: body.name, phone: body.phone ?? null, email: body.email ?? null } as never)
     .eq("id", shopperId);
 
-  const amount = depositFor(design.price_ngn, campaign.deposit_pct);
+  // The deposit is per piece; commitments are counted in pieces.
+  const amount = depositFor(design.price_ngn, campaign.deposit_pct) * body.quantity;
   const reference = `pw_${randomToken(12).replace(/[^A-Za-z0-9]/g, "")}`;
   const { data: preorder, error } = await db
     .from("preorders")
@@ -43,6 +44,7 @@ export const POST = handle(async (req: Request, ctx: RouteContext<"/api/c/[slug]
       shopper_id: shopperId,
       design_id: design.id,
       amount_ngn: amount,
+      quantity: body.quantity,
       colour: body.colour ?? null,
       size: body.size ?? null,
       measurements: body.measurements ?? null,

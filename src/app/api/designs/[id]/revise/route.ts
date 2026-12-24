@@ -77,7 +77,9 @@ export const POST = handle(async (_req: Request, ctx: RouteContext<"/api/designs
     colourways: design.colourways,
     sizes: design.sizes,
     allows_custom: design.allows_custom,
-    threshold: design.threshold,
+    min_order_pieces: design.min_order_pieces,
+    break_even_pieces: design.break_even_pieces,
+    money_needed_ngn: design.money_needed_ngn,
     revised_from: id,
     revision_note: meta.reason,
   });

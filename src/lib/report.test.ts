@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { MIN_EFFECT_ANSWERS, productionWhatsappLink, tryonEffect, type AfterChoice, type BeforeChoice } from "./report.ts";
+import { MIN_EFFECT_ANSWERS, cashGap, productionWhatsappLink, tryonEffect, type AfterChoice, type BeforeChoice } from "./report.ts";
 
 const a = (before: BeforeChoice | null, after: AfterChoice | null) => ({ before, after });
 const times = <T>(n: number, x: T) => Array.from({ length: n }, () => x);
@@ -75,5 +75,20 @@ describe("productionWhatsappLink", () => {
     assert.equal(productionWhatsappLink(null, msg), null);
     assert.equal(productionWhatsappLink("12345", msg), null);
     assert.equal(productionWhatsappLink("+234 000 000 0000", msg), null);
+  });
+});
+
+describe("cashGap", () => {
+  it("shows pieces, money collected and money still needed", () => {
+    assert.equal(
+      cashGap({ pieces: 15, committedNgn: 135_000, moneyNeededNgn: 429_000 }),
+      "15 pieces committed · ₦135,000 collected · ₦294,000 still needed before production",
+    );
+  });
+  it("never shows a negative amount still needed", () => {
+    assert.match(cashGap({ pieces: 20, committedNgn: 500_000, moneyNeededNgn: 400_000 }), /₦0 still needed/);
+  });
+  it("shows pieces only without the designer's own money figure", () => {
+    assert.equal(cashGap({ pieces: 1, committedNgn: 9_000, moneyNeededNgn: null }), "1 piece committed");
   });
 });

@@ -24,6 +24,9 @@ export const PATCH = handle(async (req: Request, ctx: RouteContext<"/api/campaig
       .eq("campaign_id", id);
     if (!count || count < 1) throw new HttpError(409, "Add at least one design before publishing", "NO_DESIGNS");
     update.status = "live";
+    // The deposit pace ("Target at risk") is measured from here; republishing keeps the first date.
+    const { data: current } = await supabase.from("campaigns").select("published_at").eq("id", id).maybeSingle();
+    if (!current?.published_at) update.published_at = new Date().toISOString();
   }
   if (body.action === "close") {
     update.status = "closed";

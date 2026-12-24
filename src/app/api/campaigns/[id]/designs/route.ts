@@ -26,7 +26,9 @@ export const POST = handle(async (req: Request, ctx: RouteContext<"/api/campaign
     colourways: splitList(form.get("colourways")),
     sizes: splitList(form.get("sizes")),
     allowsCustom: form.get("allowsCustom") === "on" || form.get("allowsCustom") === "true",
-    threshold: form.get("threshold") || undefined,
+    minOrderPieces: form.get("minOrderPieces") || undefined,
+    breakEvenPieces: form.get("breakEvenPieces") || undefined,
+    moneyNeededNgn: String(form.get("moneyNeededNgn") ?? "").replace(/\D/g, "") || undefined,
   });
   if (!fields.success) throw new HttpError(422, fields.error.issues[0]?.message ?? "Invalid design", "INVALID");
 
@@ -63,7 +65,9 @@ export const POST = handle(async (req: Request, ctx: RouteContext<"/api/campaign
       colourways: f.colourways,
       sizes: f.sizes,
       allows_custom: f.allowsCustom,
-      threshold: f.threshold,
+      min_order_pieces: f.minOrderPieces,
+      break_even_pieces: f.breakEvenPieces,
+      money_needed_ngn: f.moneyNeededNgn ?? null,
     })
     .select("id")
     .single();

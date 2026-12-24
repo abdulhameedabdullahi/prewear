@@ -90,7 +90,9 @@ async function Editor({ params }: { params: PageProps<"/dashboard/[id]">["params
                   </p>
                   <div className="mt-auto flex items-baseline justify-between gap-2">
                     <span className="pw-price">{formatNaira(d.price_ngn)}</span>
-                    <span className="body-sm text-muted">make at {d.threshold}</span>
+                    <span className="body-sm text-muted">
+                      target {Math.max(d.min_order_pieces, d.break_even_pieces)} pcs
+                    </span>
                   </div>
                 </div>
               </li>

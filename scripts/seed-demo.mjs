@@ -60,150 +60,55 @@ if (created.error) {
 }
 await db.from("designers").upsert({ id: userId, email, brand_name: manifest.brand, whatsapp_number: manifest.whatsapp ?? null });
 
-// 2. Fresh demo campaign. Deleting the old one cascades its rows but not its storage files,
-// so remove visitor photos, try-on results and garment images first.
-const old = must(await db.from("campaigns").select("id, designer_id").eq("slug", "demo").maybeSingle());
-if (old) {
-  const removeAll = async (bucket, paths) => {
-    const unique = [...new Set(paths.filter(Boolean))];
-    for (let i = 0; i < unique.length; i += 100) must(await db.storage.from(bucket).remove(unique.slice(i, i + 100)));
-    return unique.length;
-  };
-  const inChunks = async (ids, fn) => {
-    const out = [];
-    for (let i = 0; i < ids.length; i += 100) out.push(...must(await fn(ids.slice(i, i + 100))));
-    return out;
-  };
+// 2. Sample campaigns. Deleting an old one cascades its rows but not its storage files, so
+// remove visitor photos, try-on results and garment images first.
+const removeAll = async (bucket, paths) => {
+  const unique = [...new Set(paths.filter(Boolean))];
+  for (let i = 0; i < unique.length; i += 100) must(await db.storage.from(bucket).remove(unique.slice(i, i + 100)));
+  return unique.length;
+};
+const inChunks = async (ids, fn) => {
+  const out = [];
+  for (let i = 0; i < ids.length; i += 100) out.push(...must(await fn(ids.slice(i, i + 100))));
+  return out;
+};
+async function removeCampaign(slug) {
+  const old = must(await db.from("campaigns").select("id, designer_id").eq("slug", slug).maybeSingle());
+  if (!old) return;
   const shopperIds = must(await db.from("shoppers").select("id").eq("campaign_id", old.id)).map((s) => s.id);
   const photos = await inChunks(shopperIds, (ids) => db.from("photos").select("id, storage_path").in("shopper_id", ids));
   const results = await inChunks(
     photos.map((p) => p.id),
     (ids) => db.from("tryons").select("result_path").in("photo_id", ids).not("result_path", "is", null),
   );
-  const garments = must(await db.storage.from("garments").list(`${old.designer_id}/${old.id}`, { limit: 1000 }));
-  const n = {
-    photos: await removeAll("shopper-photos", photos.map((p) => p.storage_path)),
-    results: await removeAll("tryon-results", results.map((r) => r.result_path)),
-    garments: await removeAll("garments", garments.map((f) => `${old.designer_id}/${old.id}/${f.name}`)),
-  };
-  console.log(`Removed the previous demo's files: ${n.photos} photos, ${n.results} previews, ${n.garments} garment images`);
-}
-await db.from("campaigns").delete().eq("slug", "demo");
-const campaign = must(
-  await db
-    .from("campaigns")
-    .insert({
-      designer_id: userId,
-      slug: "demo",
-      title: manifest.title,
-      brand_name: manifest.brand,
-      status: "live",
-      closes_at: new Date(Date.now() + 60 * 864e5).toISOString(),
-      deposit_pct: 20,
-      tryon_cap: manifest.liveTryonCap ?? 20,
-      is_demo: true,
-    })
-    .select()
-    .single(),
-);
-
-// 3. Designs
-const designs = [];
-for (const [i, g] of manifest.garments.entries()) {
-  const img = await sharp(await readFile(path.join(baseDir, g.image))).rotate().jpeg({ quality: 85 }).toBuffer();
-  const p = `${userId}/${campaign.id}/${i}.jpg`;
-  must(await db.storage.from("garments").upload(p, img, { contentType: "image/jpeg", upsert: true }));
-  designs.push(
-    must(
-      await db
-        .from("designs")
-        .insert({
-          campaign_id: campaign.id,
-          position: i,
-          title: g.title,
-          description: g.description ?? null,
-          price_ngn: g.priceNgn,
-          garment_image_path: p,
-          colourways: g.colourways ?? [],
-          sizes: g.sizes ?? ["S", "M", "L", "XL", "XXL"],
-          allows_custom: g.allowsCustom ?? true,
-          threshold: g.threshold ?? 10,
-        })
-        .select()
-        .single(),
-    ),
-  );
-}
-
-// 4. Sample models (consenting adults) + pre-generated try-ons
-for (const model of manifest.models) {
-  const photo = await sharp(await readFile(path.join(baseDir, model.image)))
-    .rotate()
-    .resize({ width: 1280, height: 1280, fit: "inside", withoutEnlargement: true })
-    .jpeg({ quality: 82 })
-    .toBuffer();
-  const hash = sha256(photo);
-  const photoPath = `demo/${hash}.jpg`;
-  must(await db.storage.from("shopper-photos").upload(photoPath, photo, { contentType: "image/jpeg", upsert: true }));
-
-  const shopper = must(
-    await db
-      .from("shoppers")
-      .insert({ campaign_id: campaign.id, session_token_hash: sha256(token()), name: model.name })
-      .select()
-      .single(),
-  );
-  must(await db.from("consents").insert({ shopper_id: shopper.id, consent_text_version: "demo-model-release" /* DEMO_MODEL_RELEASE in src/lib/consent.ts */, age_confirmed: true }));
-  const photoRow = must(
-    await db.from("photos").insert({ shopper_id: shopper.id, storage_path: photoPath, sha256: hash }).select().single(),
-  );
-
-  for (const d of designs) {
-    const started = Date.now();
-    let resultBuf;
-    if (mock) {
-      resultBuf = must(await db.storage.from("garments").download(d.garment_image_path));
-      resultBuf = Buffer.from(await resultBuf.arrayBuffer());
-    } else {
-      const r = await clothsy.tryons.run({
-        person: { url: await signed("shopper-photos", photoPath) },
-        garment: { url: await signed("garments", d.garment_image_path) },
-        title: d.title,
-        consent: true,
-      });
-      resultBuf = Buffer.from(await (await fetch(r.resultUrl)).arrayBuffer());
-    }
-    const resultPath = `${photoRow.id}/${d.id}.webp`;
-    must(await db.storage.from("tryon-results").upload(resultPath, await watermark(resultBuf), { contentType: "image/webp", upsert: true }));
-    const t = must(
-      await db
-        .from("tryons")
-        .insert({
-          photo_id: photoRow.id,
-          photo_hash: hash,
-          design_id: d.id,
-          status: "done",
-          result_path: resultPath,
-          latency_ms: Date.now() - started,
-          finished_at: new Date().toISOString(),
-        })
-        .select()
-        .single(),
-    );
-    if (!mock) await db.from("credit_ledger").insert({ tryon_id: t.id, credits: 1, reason: "seed.demo" });
-    console.log(`  ✓ ${model.name} × ${d.title}`);
+  const files = [];
+  for (const sub of ["", "/fabric"]) {
+    const list = must(await db.storage.from("garments").list(`${old.designer_id}/${old.id}${sub}`, { limit: 1000 }));
+    files.push(...list.filter((f) => f.id).map((f) => `${old.designer_id}/${old.id}${sub}/${f.name}`));
   }
+  const n = {
+    photos: await removeAll("shopper-photos", photos.map((p) => p.storage_path).filter((p) => !p.startsWith("demo/sample-none/"))),
+    results: await removeAll("tryon-results", results.map((r) => r.result_path)),
+    garments: await removeAll("garments", files),
+  };
+  await db.from("campaigns").delete().eq("id", old.id);
+  console.log(`Removed /c/${slug} and its files: ${n.photos} photos, ${n.results} previews, ${n.garments} garment images`);
 }
 
-// 5. Sample demand (fictional shoppers, no photos), written out exactly rather than drawn at
-// random, so the dashboard shows one design of each verdict: the 1st garment MAKE, the 2nd
-// CHANGE, the 3rd DROP (judged on the demo's closing day; see Report.verdictsAsOf). Each entry is
-// [before answer from the sample photo, after answer from the try-on, how many shoppers]; a null
-// before = skipped. The dashboard labels every number from these shoppers "Sample data".
-const SCENARIOS = [
+const DAY = 864e5;
+const daysFromNow = (d) => new Date(Date.now() + d * DAY).toISOString();
+const SIZES = ["M", "M", "M", "L", "S", "XL", "L", "M"];
+
+// Sample demand (fictional shoppers, no photos), written out exactly rather than drawn at random,
+// so each campaign shows the verdicts it is meant to. Each answer is [before answer from the sample
+// photo, after answer from the try-on, how many shoppers]; null before = skipped. `extraPieces`
+// gives that many depositors a second piece. The dashboard labels every number "Sample data".
+//
+// /c/demo is live (published 10 days ago, closing in 20: the pace projection is pieces × 3).
+const LIVE = [
   {
-    // MAKE: 12 deposits ≥ threshold 10. Try-on effect: 9 of 29 moved up, 1 down.
-    deposits: 12,
+    // MAKE: 15 pieces from 13 people ≥ target 12. Cash gap: ₦135,000 of ₦429,000.
+    minOrder: 12, breakEven: 10, moneyNeeded: 429_000, depositors: 13, extraPieces: 2,
     answers: [
       ["yes", "buy", 6], ["maybe", "buy", 6], ["no", "buy", 3], [null, "buy", 1],
       ["maybe", "maybe", 5], ["yes", "maybe", 1], [null, "maybe", 2],
@@ -211,8 +116,8 @@ const SCENARIOS = [
     ],
   },
   {
-    // CHANGE: 13 maybes, only 4 buys and 3 deposits. Try-on effect: 2 up, 4 down.
-    deposits: 3,
+    // CHANGE (provisional): 13 maybes against 4 buys, 3 pieces, target 10.
+    minOrder: 10, breakEven: 8, moneyNeeded: null, depositors: 3, extraPieces: 0,
     answers: [
       ["yes", "buy", 2], ["maybe", "buy", 2],
       ["maybe", "maybe", 7], ["yes", "maybe", 3], ["no", "maybe", 2], [null, "maybe", 1],
@@ -220,102 +125,238 @@ const SCENARIOS = [
     ],
   },
   {
-    // DROP: 1 deposit < 30% of threshold 8; 2 of 25 (8%) would buy. Try-on effect: 1 up, 2 down.
-    deposits: 1,
+    // TARGET AT RISK: 2 pieces of 8 after 10 days; at this pace about 6 by closing.
+    minOrder: 8, breakEven: 6, moneyNeeded: 380_000, depositors: 2, extraPieces: 0,
     answers: [
-      ["yes", "buy", 1], ["no", "buy", 1],
+      ["yes", "buy", 2], ["no", "buy", 1],
       ["maybe", "maybe", 2], ["yes", "maybe", 1], [null, "maybe", 1],
-      ["no", "no", 15], ["maybe", "no", 3], ["yes", "no", 1],
+      ["no", "no", 15], ["maybe", "no", 2], ["yes", "no", 1],
     ],
   },
 ];
-const SIZES = ["M", "M", "M", "L", "S", "XL", "L", "M"];
-// Enough shoppers that the busiest design's audience doesn't cover everyone.
-const sampleCount = Math.max(manifest.sampleShoppers ?? 40, ...SCENARIOS.map((sc) => sc.answers.reduce((n, a) => n + a[2], 0) + 6));
-const day = 864e5;
-const sampleShoppers = [];
-for (let i = 0; i < sampleCount; i++) {
-  const s = must(
+// An earlier campaign by the same designer, already closed: the verdicts after close.
+const CLOSED = [
+  {
+    // MAKE: 11 pieces ≥ target 10.
+    minOrder: 10, breakEven: 10, moneyNeeded: 330_000, depositors: 10, extraPieces: 1,
+    answers: [["yes", "buy", 7], ["maybe", "buy", 5], ["maybe", "maybe", 4], ["no", "no", 6]],
+  },
+  {
+    // CHANGE: closed with 3 of 10; 8 maybes against 3 buys from 25 try-ons.
+    minOrder: 10, breakEven: 7, moneyNeeded: null, depositors: 3, extraPieces: 0,
+    answers: [["yes", "buy", 2], ["maybe", "buy", 1], ["maybe", "maybe", 6], ["yes", "maybe", 2], ["no", "no", 14]],
+  },
+  {
+    // DROP: closed with 1 of 8; 2 of 20 (10%) would buy.
+    minOrder: 8, breakEven: 5, moneyNeeded: null, depositors: 1, extraPieces: 0,
+    answers: [["yes", "buy", 1], ["no", "buy", 1], ["maybe", "maybe", 3], ["no", "no", 13], ["yes", "no", 2]],
+  },
+];
+
+async function seedCampaign({ slug, title, status, publishedDaysAgo, closesInDays, scenarios, withModels }) {
+  await removeCampaign(slug);
+  const campaign = must(
     await db
-      .from("shoppers")
-      .insert({ campaign_id: campaign.id, session_token_hash: sha256(token()), name: `Sample shopper ${i + 1}`, phone: "+234 800 000 0000" })
+      .from("campaigns")
+      .insert({
+        designer_id: userId,
+        slug,
+        title,
+        brand_name: manifest.brand,
+        status,
+        published_at: daysFromNow(-publishedDaysAgo),
+        closes_at: daysFromNow(closesInDays),
+        closed_at: status === "closed" ? daysFromNow(closesInDays) : null,
+        deposit_pct: 20,
+        tryon_cap: manifest.liveTryonCap ?? 20,
+        is_demo: true,
+      })
       .select()
       .single(),
   );
-  await db.from("link_opens").insert({ campaign_id: campaign.id });
-  sampleShoppers.push(s);
-}
-await db.from("link_opens").insert(Array.from({ length: Math.round(sampleCount / 2) }, () => ({ campaign_id: campaign.id })));
 
-// A sample shopper who "tried on" a design gets a photo record with no file (deleted_at set,
-// nothing stored) and a finished try-on without a result, so "tried on" counts them.
-const photoOf = new Map();
-async function samplePhoto(s, when) {
-  if (!photoOf.has(s.id)) {
-    const hash = sha256(`sample-${s.id}`);
-    const row = must(
-      await db
-        .from("photos")
-        .insert({ shopper_id: s.id, storage_path: `demo/sample-none/${s.id}.jpg`, sha256: hash, created_at: when, deleted_at: when })
-        .select()
-        .single(),
-    );
-    photoOf.set(s.id, row);
-  }
-  return photoOf.get(s.id);
-}
-
-for (const [j, d] of designs.entries()) {
-  const sc = SCENARIOS[j];
-  if (!sc) continue;
-  const rows = sc.answers.flatMap(([before, after, n]) => Array.from({ length: n }, () => ({ before, after })));
-  // Rotate which shoppers tried which design, so the designs' audiences overlap but differ.
-  const offset = j * 5;
-  let deposits = sc.deposits;
-  for (const [k, r] of rows.entries()) {
-    const s = sampleShoppers[(k + offset) % sampleShoppers.length];
-    const when = new Date(Date.now() - (3 - (k % 3)) * day + k * 60_000).toISOString();
-    const photo = await samplePhoto(s, when);
-    must(
-      await db.from("tryons").insert({
-        photo_id: photo.id,
-        photo_hash: photo.sha256,
-        design_id: d.id,
-        status: "done",
-        created_at: when,
-        finished_at: when,
-        latency_ms: 0,
-      }),
-    );
-    const colour = d.colourways.length ? d.colourways[k % 4 === 3 ? 1 % d.colourways.length : 0] : null;
-    const size = SIZES[k % SIZES.length];
-    must(
-      await db.from("reactions").insert({
-        shopper_id: s.id,
-        design_id: d.id,
-        before_choice: r.before,
-        before_at: when,
-        choice: r.after,
-        updated_at: when,
-      }),
-    );
-    if (r.after === "buy" && deposits > 0) {
-      deposits--;
+  // Designs
+  const designs = [];
+  for (const [i, g] of manifest.garments.entries()) {
+    const sc = scenarios[i] ?? {};
+    const img = await sharp(await readFile(path.join(baseDir, g.image))).rotate().jpeg({ quality: 85 }).toBuffer();
+    const p = `${userId}/${campaign.id}/${i}.jpg`;
+    must(await db.storage.from("garments").upload(p, img, { contentType: "image/jpeg", upsert: true }));
+    designs.push(
       must(
-        await db.from("preorders").insert({
-          shopper_id: s.id,
+        await db
+          .from("designs")
+          .insert({
+            campaign_id: campaign.id,
+            position: i,
+            title: g.title,
+            description: g.description ?? null,
+            price_ngn: g.priceNgn,
+            garment_image_path: p,
+            colourways: g.colourways ?? [],
+            sizes: g.sizes ?? ["S", "M", "L", "XL", "XXL"],
+            allows_custom: g.allowsCustom ?? true,
+            min_order_pieces: sc.minOrder ?? g.minOrder ?? g.threshold ?? 10,
+            break_even_pieces: sc.breakEven ?? g.breakEven ?? g.threshold ?? 10,
+            money_needed_ngn: sc.moneyNeeded ?? null,
+          })
+          .select()
+          .single(),
+      ),
+    );
+  }
+
+  if (withModels) await seedModels(campaign, designs);
+
+  // Sample shoppers: enough that the busiest design's audience doesn't cover everyone.
+  const count = Math.max(manifest.sampleShoppers ?? 40, ...scenarios.map((sc) => sc.answers.reduce((n, a) => n + a[2], 0) + 6));
+  const start = Date.now() - publishedDaysAgo * DAY;
+  const span = Math.max(1, Math.min(publishedDaysAgo, publishedDaysAgo + closesInDays)) * DAY;
+  const shoppers = [];
+  for (let i = 0; i < count; i++) {
+    shoppers.push(
+      must(
+        await db
+          .from("shoppers")
+          .insert({ campaign_id: campaign.id, session_token_hash: sha256(token()), name: `Sample shopper ${i + 1}`, phone: "+234 800 000 0000" })
+          .select()
+          .single(),
+      ),
+    );
+  }
+  await db.from("link_opens").insert(Array.from({ length: Math.round(count * 1.5) }, () => ({ campaign_id: campaign.id })));
+
+  // A sample shopper who "tried on" a design gets a photo record with no file (deleted_at set,
+  // nothing stored) and a finished try-on without a result, so "valid try-ons" counts them.
+  const photoOf = new Map();
+  async function samplePhoto(s, when) {
+    if (!photoOf.has(s.id)) {
+      const row = must(
+        await db
+          .from("photos")
+          .insert({ shopper_id: s.id, storage_path: `demo/sample-none/${s.id}.jpg`, sha256: sha256(`sample-${s.id}`), created_at: when, deleted_at: when })
+          .select()
+          .single(),
+      );
+      photoOf.set(s.id, row);
+    }
+    return photoOf.get(s.id);
+  }
+
+  for (const [j, d] of designs.entries()) {
+    const sc = scenarios[j];
+    if (!sc) continue;
+    const rows = sc.answers.flatMap(([before, after, n]) => Array.from({ length: n }, () => ({ before, after })));
+    const offset = j * 5; // rotate audiences so they overlap but differ
+    let depositors = sc.depositors;
+    let extra = sc.extraPieces;
+    // Deposits spread evenly over the time the campaign has been live, so the pace is honest.
+    const buyers = rows.filter((r) => r.after === "buy").length;
+    let k2 = 0;
+    for (const [k, r] of rows.entries()) {
+      const s = shoppers[(k + offset) % shoppers.length];
+      const when = new Date(start + ((k + 1) / (rows.length + 1)) * span).toISOString();
+      const photo = await samplePhoto(s, when);
+      must(
+        await db.from("tryons").insert({
+          photo_id: photo.id,
+          photo_hash: photo.sha256,
           design_id: d.id,
-          amount_ngn: Math.round((d.price_ngn * campaign.deposit_pct) / 100),
-          colour,
-          size,
-          paystack_reference: `demo_${token().slice(0, 12)}`,
-          status: "paid",
-          paid_at: when,
+          status: "done",
+          created_at: when,
+          finished_at: when,
+          latency_ms: 0,
         }),
       );
+      must(
+        await db.from("reactions").insert({
+          shopper_id: s.id,
+          design_id: d.id,
+          before_choice: r.before,
+          before_at: when,
+          choice: r.after,
+          updated_at: when,
+        }),
+      );
+      if (r.after === "buy" && depositors > 0) {
+        depositors--;
+        const quantity = extra > 0 ? 2 : 1;
+        if (extra > 0) extra--;
+        const paidAt = new Date(start + ((k2++ + 1) / (Math.max(buyers, sc.depositors) + 1)) * span).toISOString();
+        must(
+          await db.from("preorders").insert({
+            shopper_id: s.id,
+            design_id: d.id,
+            quantity,
+            amount_ngn: Math.round((d.price_ngn * campaign.deposit_pct) / 100) * quantity,
+            colour: d.colourways.length ? d.colourways[k % 4 === 3 ? 1 % d.colourways.length : 0] : null,
+            size: SIZES[k % SIZES.length],
+            paystack_reference: `demo_${token().slice(0, 12)}`,
+            status: "paid",
+            paid_at: paidAt,
+          }),
+        );
+      }
     }
+    console.log(`  ✓ /c/${slug} · ${d.title}: ${rows.length} try-ons, ${sc.depositors} depositors`);
   }
-  console.log(`  ✓ sample demand for ${d.title}: ${rows.length} try-ons, ${sc.deposits} deposits`);
+  return campaign;
 }
 
-console.log(`\nDemo campaign ready at ${process.env.NEXT_PUBLIC_APP_URL ?? ""}/c/demo (${mock ? "mock" : "Clothsy"} try-ons)`);
+// Sample models (consenting adults) + pre-generated try-ons, for the live demo only.
+async function seedModels(campaign, designs) {
+  for (const model of manifest.models) {
+    const photo = await sharp(await readFile(path.join(baseDir, model.image)))
+      .rotate()
+      .resize({ width: 1280, height: 1280, fit: "inside", withoutEnlargement: true })
+      .jpeg({ quality: 82 })
+      .toBuffer();
+    const hash = sha256(photo);
+    const photoPath = `demo/${hash}.jpg`;
+    must(await db.storage.from("shopper-photos").upload(photoPath, photo, { contentType: "image/jpeg", upsert: true }));
+    const shopper = must(
+      await db.from("shoppers").insert({ campaign_id: campaign.id, session_token_hash: sha256(token()), name: model.name }).select().single(),
+    );
+    must(await db.from("consents").insert({ shopper_id: shopper.id, consent_text_version: "demo-model-release" /* DEMO_MODEL_RELEASE in src/lib/consent.ts */, age_confirmed: true }));
+    const photoRow = must(await db.from("photos").insert({ shopper_id: shopper.id, storage_path: photoPath, sha256: hash }).select().single());
+    for (const d of designs) {
+      const started = Date.now();
+      let resultBuf;
+      if (mock) {
+        resultBuf = Buffer.from(await must(await db.storage.from("garments").download(d.garment_image_path)).arrayBuffer());
+      } else {
+        const r = await clothsy.tryons.run({
+          person: { url: await signed("shopper-photos", photoPath) },
+          garment: { url: await signed("garments", d.garment_image_path) },
+          title: d.title,
+          consent: true,
+        });
+        resultBuf = Buffer.from(await (await fetch(r.resultUrl)).arrayBuffer());
+      }
+      const resultPath = `${photoRow.id}/${d.id}.webp`;
+      must(await db.storage.from("tryon-results").upload(resultPath, await watermark(resultBuf), { contentType: "image/webp", upsert: true }));
+      const t = must(
+        await db
+          .from("tryons")
+          .insert({ photo_id: photoRow.id, photo_hash: hash, design_id: d.id, status: "done", result_path: resultPath, latency_ms: Date.now() - started, finished_at: new Date().toISOString() })
+          .select()
+          .single(),
+      );
+      if (!mock) await db.from("credit_ledger").insert({ tryon_id: t.id, credits: 1, reason: "seed.demo" });
+      console.log(`  ✓ ${model.name} × ${d.title}`);
+    }
+  }
+}
+
+await seedCampaign({ slug: "demo", title: manifest.title, status: "live", publishedDaysAgo: 10, closesInDays: 20, scenarios: LIVE, withModels: true });
+await seedCampaign({
+  slug: "demo-closed",
+  title: manifest.closedTitle ?? "November Ankara drop",
+  status: "closed",
+  publishedDaysAgo: 40,
+  closesInDays: -10,
+  scenarios: CLOSED,
+  withModels: false,
+});
+
+console.log(`\nSample campaigns ready: ${process.env.NEXT_PUBLIC_APP_URL ?? ""}/c/demo (live) and /c/demo-closed (closed). ${mock ? "Mock" : "Clothsy"} try-ons for models.`);

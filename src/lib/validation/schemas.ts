@@ -28,7 +28,10 @@ export const designFields = z.object({
   colourways: list.default([]),
   sizes: list.default([]),
   allowsCustom: z.boolean().default(false),
-  threshold: z.coerce.number().int().min(1).max(1000).default(10),
+  // The verdict's target is max(minimum order, break-even), in pieces.
+  minOrderPieces: z.coerce.number().int().min(1, "Minimum order must be at least 1 piece").max(10_000).default(10),
+  breakEvenPieces: z.coerce.number().int().min(1, "Break-even must be at least 1 piece").max(10_000).default(10),
+  moneyNeededNgn: z.coerce.number().int().min(0).max(1_000_000_000).optional(),
 });
 
 export const consentBody = z.object({
@@ -49,9 +52,13 @@ export const reactionBody = z.object({
   measurements: measurements.optional(),
 });
 
+/** Most pieces one reservation can hold (a shopper buying for family, say). */
+export const MAX_PIECES_PER_RESERVATION = 5;
+
 export const preorderBody = z
   .object({
     designId: z.uuid(),
+    quantity: z.number().int().min(1).max(MAX_PIECES_PER_RESERVATION).default(1),
     name: z.string().trim().min(2).max(80),
     phone: z
       .string()

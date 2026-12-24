@@ -1,6 +1,7 @@
 // Pure report logic: no database, no server-only imports, so it is unit-tested and shared with
 // the dashboard. The data comes from report-data.ts.
 import type { Verdict } from "./verdict.ts";
+import { formatNaira } from "./format.ts";
 
 export type BeforeChoice = "yes" | "maybe" | "no";
 export type AfterChoice = "buy" | "maybe" | "no";
@@ -11,13 +12,22 @@ export type DesignStats = {
   title: string;
   status: DesignStatus;
   priceNgn: number;
-  threshold: number;
-  /** Distinct shoppers with a finished try-on of this design. */
+  minOrder: number;
+  breakEven: number;
+  /** max(minimum order, break-even), in pieces. */
+  target: number;
+  moneyNeededNgn: number | null;
+  /** Distinct shoppers with a valid (finished, checked) try-on of this design. */
   tryons: number;
+  /** Below MIN_TRYONS_FOR_STATS valid try-ons the reaction statistics show "Not enough data". */
+  statsEnough: boolean;
   buy: number;
   maybe: number;
   no: number;
-  deposits: number;
+  /** Pieces with paid, unrefunded deposits (a shopper can reserve more than one). */
+  pieces: number;
+  /** People with paid, unrefunded deposits. */
+  depositors: number;
   committedNgn: number;
   topSize: string | null;
   topColour: string | null;
@@ -34,11 +44,6 @@ export type Report = {
   recommendation: string;
   /** Every number on a demo campaign comes from seeded sample shoppers. */
   sample: boolean;
-  /**
-   * When the verdicts are judged as of, if not now. The demo campaign stays open for visitors, so
-   * its verdicts are shown as they'd stand on its closing day, when DROP applies (and it says so).
-   */
-  verdictsAsOf: string | null;
   campaign: { title: string; brand: string; status: "draft" | "live" | "closed"; closesAt: string };
 };
 
@@ -97,4 +102,19 @@ export function productionWhatsappLink(phone: string | null, msg: { design: stri
   if (digits.length < 10 || /^0+$/.test(digits.replace(/^234/, ""))) return null;
   const text = `Good news! ${msg.design} from ${msg.brand} is going into production. Your deposit of ${msg.deposit} is confirmed. We’ll message you about delivery.`;
   return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
+}
+
+/** Shown with every cash gap: the designer's costs may have moved since they entered them. */
+export const PRICE_RECHECK = "Re-check fabric and production prices before you start.";
+
+/**
+ * The cash gap on a MAKE card and the production sheet, from the designer's own numbers only:
+ * "15 pieces committed · ₦135,000 collected · ₦294,000 still needed before production".
+ * Without "money needed before production", pieces only.
+ */
+export function cashGap(d: { pieces: number; committedNgn: number; moneyNeededNgn: number | null }) {
+  const pieces = `${d.pieces} piece${d.pieces === 1 ? "" : "s"} committed`;
+  if (d.moneyNeededNgn == null) return pieces;
+  const still = Math.max(0, d.moneyNeededNgn - d.committedNgn);
+  return `${pieces} · ${formatNaira(d.committedNgn)} collected · ${formatNaira(still)} still needed before production`;
 }
