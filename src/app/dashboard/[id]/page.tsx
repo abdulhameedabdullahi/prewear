@@ -7,6 +7,7 @@ import { env } from "@/lib/env";
 import { BUCKETS, signedUrl } from "@/lib/supabase/admin";
 import type { Campaign, Design } from "@/lib/campaigns";
 import { CampaignBadge } from "@/components/pw/status";
+import { Alert } from "@/components/pw/brand";
 import { AddDesignForm } from "./add-design-form";
 import { PublishButton } from "./publish-button";
 import { ShareSheet } from "./share-sheet";
@@ -22,6 +23,8 @@ async function Editor({ params }: { params: PageProps<"/dashboard/[id]">["params
     designs.map((d) => (d.garment_image_path ? signedUrl(BUCKETS.garments, d.garment_image_path).catch(() => null) : null)),
   );
   const link = `${env().NEXT_PUBLIC_APP_URL}/c/${campaign.slug}`;
+  // CHANGE: the verdict that sent each copied design here, pinned at the top.
+  const pinned = designs.filter((d) => d.revision_note);
 
   return (
     <div className="flex flex-col gap-8">
@@ -48,6 +51,18 @@ async function Editor({ params }: { params: PageProps<"/dashboard/[id]">["params
           )}
         </div>
       </header>
+
+      {pinned.length > 0 && (
+        <Alert tone="info" title={pinned.length === 1 ? `Why you’re changing ${pinned[0].title}` : "Why you’re changing these designs"}>
+          {pinned.map((d) => (
+            <p key={d.id}>
+              {pinned.length > 1 && <strong>{d.title}: </strong>}
+              {d.revision_note}
+            </p>
+          ))}
+          {campaign.status === "draft" && <p>Edit the design below to change its colour, price or length, then publish.</p>}
+        </Alert>
+      )}
 
       {campaign.status === "live" && <ShareSheet link={link} brand={campaign.brand_name} title={campaign.title} />}
 
@@ -81,6 +96,21 @@ async function Editor({ params }: { params: PageProps<"/dashboard/[id]">["params
               </li>
             ))}
           </ul>
+        )}
+        {campaign.status === "draft" && designs.length > 0 && (
+          <div className="flex max-w-2xl flex-col gap-3">
+            {designs.map((d, i) => (
+              // A copy made by CHANGE opens straight away: changing it is why it's here.
+              <details key={d.id} className="pw-card" open={Boolean(d.revision_note)}>
+                <summary className="title cursor-pointer p-4">
+                  Edit Design {String.fromCharCode(65 + i)}: {d.title}
+                </summary>
+                <div className="px-4 pb-5">
+                  <AddDesignForm campaignId={campaign.id} design={d} />
+                </div>
+              </details>
+            ))}
+          </div>
         )}
         {designs.length < 5 && campaign.status !== "closed" && (
           <AddDesignForm campaignId={campaign.id} primary={designs.length === 0} />

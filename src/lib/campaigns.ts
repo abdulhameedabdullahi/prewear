@@ -29,6 +29,9 @@ export type Design = {
   allows_custom: boolean;
   threshold: number;
   status: "active" | "producing" | "cancelled";
+  /** Set on the v2 copy a CHANGE creates: the original design, and the verdict reason to pin. */
+  revised_from: string | null;
+  revision_note: string | null;
 };
 
 /** Public lookup by slug for customer routes. Only live (or closed, read-only) campaigns. */

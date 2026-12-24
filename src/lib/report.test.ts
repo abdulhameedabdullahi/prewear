@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { MIN_EFFECT_ANSWERS, tryonEffect, type AfterChoice, type BeforeChoice } from "./report.ts";
+import { MIN_EFFECT_ANSWERS, productionWhatsappLink, tryonEffect, type AfterChoice, type BeforeChoice } from "./report.ts";
 
 const a = (before: BeforeChoice | null, after: AfterChoice | null) => ({ before, after });
 const times = <T>(n: number, x: T) => Array.from({ length: n }, () => x);
@@ -55,5 +55,25 @@ describe("tryonEffect", () => {
   it("matches the spec's example", () => {
     const r = tryonEffect([...times(7, a("maybe", "buy")), a("yes", "no"), ...times(10, a("no", "no"))]);
     assert.match(r.summary, /^After seeing themselves in it, 7 of 18 shoppers moved up to “I’d buy this”; 1 moved down\./);
+  });
+});
+
+describe("productionWhatsappLink", () => {
+  const msg = { design: "Ankara wrap dress", brand: "Adaeze Studio", deposit: "₦9,000" };
+  it("pre-fills the production message", () => {
+    const url = new URL(productionWhatsappLink("+234 703 045 1675", msg)!);
+    assert.equal(url.origin + url.pathname, "https://wa.me/2347030451675");
+    assert.equal(
+      url.searchParams.get("text"),
+      "Good news! Ankara wrap dress from Adaeze Studio is going into production. Your deposit of ₦9,000 is confirmed. We’ll message you about delivery.",
+    );
+  });
+  it("adds Nigeria's country code to a local 0803… number", () => {
+    assert.match(productionWhatsappLink("0803 123 4567", msg)!, /^https:\/\/wa\.me\/2348031234567\?/);
+  });
+  it("gives no link without a usable number", () => {
+    assert.equal(productionWhatsappLink(null, msg), null);
+    assert.equal(productionWhatsappLink("12345", msg), null);
+    assert.equal(productionWhatsappLink("+234 000 000 0000", msg), null);
   });
 });

@@ -81,3 +81,15 @@ export function tryonEffect(answers: { before: BeforeChoice | null; after: After
   }
   return { n, buyBefore, buyAfter, movedUp, movedDown, enough, summary };
 }
+
+/**
+ * wa.me link with the MAKE message pre-filled, or null without a usable number. Nigerian numbers
+ * are often written 0803…; wa.me needs the country code (234803…).
+ */
+export function productionWhatsappLink(phone: string | null, msg: { design: string; brand: string; deposit: string }) {
+  let digits = (phone ?? "").replace(/\D/g, "");
+  if (digits.length === 11 && digits.startsWith("0")) digits = `234${digits.slice(1)}`;
+  if (digits.length < 10 || /^0+$/.test(digits.replace(/^234/, ""))) return null;
+  const text = `Good news! ${msg.design} from ${msg.brand} is going into production. Your deposit of ${msg.deposit} is confirmed. We’ll message you about delivery.`;
+  return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
+}

@@ -1,15 +1,23 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
 import { formatNaira, formatNairaShort } from "@/lib/format";
-import type { DesignStats, Report } from "@/lib/report";
+import { productionWhatsappLink, type DesignStats, type Report } from "@/lib/report";
+import { verdictHeadline, type VerdictKind } from "@/lib/verdict";
+import type { Depositor } from "@/app/api/designs/[id]/deposits/route";
 import { Alert, Loader } from "@/components/pw/brand";
-import { CheckIcon, DownloadIcon, PrinterIcon } from "@/components/pw/icons";
+import { CheckIcon, DownloadIcon, MessageIcon, PrinterIcon } from "@/components/pw/icons";
 
-/** F15/F16: live counts (polled every 5 s), threshold bars, recommendation, cancel + export. */
+type Action = "make" | "change" | "drop";
+
+/** F15/F16: live counts (polled every 5 s), a verdict and a one-tap action per design, export. */
 export function ReportView({ campaignId }: { campaignId: string }) {
+  const router = useRouter();
   const [report, setReport] = useState<Report | null>(null);
   const [error, setError] = useState("");
+  const [pending, setPending] = useState<{ design: DesignStats; action: Action } | null>(null);
+  const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     const res = await fetch(`/api/campaigns/${campaignId}/report`, { cache: "no-store" });
@@ -27,11 +35,20 @@ export function ReportView({ campaignId }: { campaignId: string }) {
     };
   }, [load]);
 
-  async function cancel(designId: string, title: string) {
-    if (!window.confirm(`Cancel "${title}" and refund every deposit on it?`)) return;
-    const res = await fetch(`/api/designs/${designId}/cancel`, { method: "POST" });
-    const body = await res.json();
-    if (!res.ok) return setError(body.error ?? "Nothing was refunded. Try again.");
+  async function run() {
+    if (!pending) return;
+    const { design, action } = pending;
+    setBusy(true);
+    const path = { make: "produce", drop: "cancel", change: "revise" }[action];
+    const res = await fetch(`/api/designs/${design.id}/${path}`, { method: "POST" });
+    const body = await res.json().catch(() => ({}));
+    setBusy(false);
+    setPending(null);
+    if (!res.ok) return setError(body.error ?? "Nothing was changed. Try again.");
+    if (action === "change") return router.push(`/dashboard/${body.campaignId}`);
+    if (action === "drop" && body.refundsFailed) {
+      setError(`${body.refundsFailed} refund request${body.refundsFailed === 1 ? "" : "s"} failed. Drop it again to retry them.`);
+    }
     load();
   }
 
@@ -58,9 +75,18 @@ export function ReportView({ campaignId }: { campaignId: string }) {
 
   const deposits = report.designs.reduce((s, d) => s + d.deposits, 0);
   const committed = report.designs.reduce((s, d) => s + d.committedNgn, 0);
+  const sample = report.sample;
 
   return (
     <div className="flex flex-col gap-8">
+      {sample && (
+        <Alert tone="warning" title="Sample data">
+          <p>
+            This is the demo campaign. Its shoppers, answers and deposits are seeded examples, not real people. Every number
+            marked “Sample data” comes from them.
+          </p>
+        </Alert>
+      )}
       {error && (
         <Alert tone="error" title="Something didn’t go through">
           <p>{error}</p>
@@ -70,17 +96,24 @@ export function ReportView({ campaignId }: { campaignId: string }) {
       <Recommendation report={report} csvHref={`/api/campaigns/${campaignId}/export.csv`} />
 
       <section aria-label="Totals" className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <Metric label="Deposits" value={String(deposits)} />
-        <Metric label="Committed" value={formatNairaShort(committed)} />
-        <Metric label="Link opens" value={String(report.linkOpens)} />
-        <Metric label="Customers" value={String(report.shoppers)} />
+        <Metric label="Deposits" value={String(deposits)} sample={sample} />
+        <Metric label="Committed" value={formatNairaShort(committed)} sample={sample} />
+        <Metric label="Link opens" value={String(report.linkOpens)} sample={sample} />
+        <Metric label="Customers" value={String(report.shoppers)} sample={sample} />
       </section>
 
       <section className="flex flex-col gap-4">
         <h2 className="h3">Every design</h2>
         <ol className="grid gap-4 lg:grid-cols-2">
           {report.designs.map((d, i) => (
-            <DesignRow key={d.id} rank={i + 1} d={d} onCancel={() => cancel(d.id, d.title)} />
+            <DesignCard
+              key={d.id}
+              rank={i + 1}
+              d={d}
+              report={report}
+              csvHref={`/api/campaigns/${campaignId}/export.csv`}
+              onAction={(action) => setPending({ design: d, action })}
+            />
           ))}
         </ol>
       </section>
@@ -93,36 +126,41 @@ export function ReportView({ campaignId }: { campaignId: string }) {
           Close campaign
         </button>
       </div>
+
+      <ConfirmDialog pending={pending} report={report} busy={busy} onCancel={() => setPending(null)} onConfirm={run} />
     </div>
   );
 }
 
-/** The only oxblood block on the page: an instruction, three facts, the threshold in words. */
+/** On a demo campaign, beside every number: the shoppers behind it are seeded, not real. */
+function SampleTag({ show }: { show: boolean }) {
+  return show ? <span className="pw-badge pw-badge--warning">Sample data</span> : null;
+}
+
+/** The only oxblood block on the page: every verdict in one line, then the leading design's facts. */
 function Recommendation({ report, csvHref }: { report: Report; csvHref: string }) {
   const active = report.designs.filter((d) => d.status !== "cancelled");
   const best = active[0];
   const next = active[1];
   const met = best && best.deposits >= best.threshold;
-
-  let headline = "Nothing to make yet.";
-  let detail = report.recommendation;
-  if (best && best.score > 0) {
-    headline = met ? `Make ${best.title} first.` : `No design has reached ${best.threshold} deposits yet.`;
-    detail = met ? "" : `${best.title} is closest with ${best.deposits}.`;
-  }
+  const headline = verdictHeadline(report.designs);
   const pct = best ? Math.min(100, Math.round((best.deposits / best.threshold) * 100)) : 0;
 
   return (
     <section className="pw-rec" aria-live="polite">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="overline">Production recommendation</span>
-        <span className="body-sm">Updates live</span>
+        <span className="flex items-center gap-2">
+          <SampleTag show={report.sample} />
+          <span className="body-sm">Updates live</span>
+        </span>
       </div>
       <h2 className="h1">{headline}</h2>
-      {detail && <p className="body-lg">{detail}</p>}
+      {(!best || best.score === 0) && <p className="body-lg">{report.recommendation}</p>}
       <span aria-hidden="true" className="pw-stitch w-24" />
       {best && best.score > 0 && (
         <>
+          <p className="body-sm">Leading design: {best.title}</p>
           <div className="pw-rec__facts">
             <div>
               <span className="numeral">{best.deposits}</span>
@@ -169,20 +207,50 @@ function Recommendation({ report, csvHref }: { report: Report; csvHref: string }
   );
 }
 
-function Metric({ label, value }: { label: string; value: string }) {
+function Metric({ label, value, sample }: { label: string; value: string; sample: boolean }) {
   return (
     <div className="pw-card">
       <div className="pw-card__body p-5!">
-        <span className="overline text-muted">{label}</span>
+        <span className="flex flex-wrap items-center justify-between gap-2">
+          <span className="overline text-muted">{label}</span>
+          <SampleTag show={sample} />
+        </span>
         <span className="numeral">{value}</span>
       </div>
     </div>
   );
 }
 
-function DesignRow({ rank, d, onCancel }: { rank: number; d: DesignStats; onCancel: () => void }) {
+const actionFor: Partial<Record<VerdictKind, Action>> = { make: "make", change: "change", drop: "drop" };
+const actionLabel: Record<Action, string> = {
+  make: "Make it",
+  change: "Change it: create a v2",
+  drop: "Drop and refund deposits",
+};
+const actionClass: Record<Action, string> = {
+  make: "pw-btn--primary",
+  change: "pw-btn--primary",
+  drop: "pw-btn--destructive",
+};
+
+function DesignCard({
+  rank,
+  d,
+  report,
+  csvHref,
+  onAction,
+}: {
+  rank: number;
+  d: DesignStats;
+  report: Report;
+  csvHref: string;
+  onAction: (a: Action) => void;
+}) {
+  const sample = report.sample;
+  const producing = d.status === "producing";
   const cancelled = d.status === "cancelled";
-  const met = d.deposits >= d.threshold;
+  const recommended = actionFor[d.verdict.kind];
+  const others = (["make", "change", "drop"] as Action[]).filter((a) => a !== recommended);
   const pct = Math.min(100, Math.round((d.deposits / d.threshold) * 100));
   const funnel = [
     [d.tryons, "tried on"],
@@ -194,24 +262,38 @@ function DesignRow({ rank, d, onCancel }: { rank: number; d: DesignStats; onCanc
 
   return (
     <li className="pw-card">
-      <div className={`pw-card__body gap-3! p-5! ${cancelled ? "opacity-60" : ""}`}>
+      <div className="pw-card__body gap-3! p-5!">
         <div className="flex items-start justify-between gap-3">
           <h3 className="title">
             <span className="collection-no mr-2 text-gold-text">No. {String(rank).padStart(2, "0")}</span>
             {d.title}
           </h3>
-          {cancelled ? (
-            <span className="pw-badge pw-badge--error">Cancelled</span>
-          ) : met ? (
+          {producing ? (
             <span className="pw-badge pw-badge--success">
-              <CheckIcon /> Threshold met
+              <CheckIcon /> In production
             </span>
+          ) : cancelled ? (
+            <span className="pw-badge pw-badge--error">Dropped</span>
           ) : (
-            <span className="pw-badge pw-badge--neutral">
-              {d.deposits} of {d.threshold}
-            </span>
+            <span className={`pw-badge pw-badge--${d.verdict.tone}`}>{d.verdict.label}</span>
           )}
         </div>
+
+        {!producing && !cancelled && (
+          <p className="body flex flex-wrap items-baseline gap-2">
+            <span>{d.verdict.reason}</span>
+            <SampleTag show={sample} />
+          </p>
+        )}
+
+        <div className="flex flex-col gap-1 rounded-md bg-sunken p-3">
+          <span className="flex flex-wrap items-center gap-2">
+            <span className="overline text-muted">Try-on effect</span>
+            <SampleTag show={sample} />
+          </span>
+          <p className="body-sm">{d.effect.summary}</p>
+        </div>
+
         <dl className="body-sm grid grid-cols-3 gap-2 sm:grid-cols-5">
           {funnel.map(([n, label]) => (
             <div key={label} className="flex flex-col-reverse">
@@ -230,18 +312,250 @@ function DesignRow({ rank, d, onCancel }: { rank: number; d: DesignStats; onCanc
         >
           <span style={{ width: `${pct}%` }} />
         </div>
-        <p className="body-sm text-muted">
-          {d.deposits} of {d.threshold} deposits to produce · {formatNaira(d.committedNgn)} committed
-          {d.topSize ? ` · mostly ${d.topSize}` : ""}
-          {d.topColour ? ` in ${d.topColour}` : ""}
-          {d.customCount ? ` · ${d.customCount} made to measure` : ""}
+        <p className="body-sm flex flex-wrap items-center gap-x-1 gap-y-1 text-muted">
+          <span>
+            {d.deposits} of {d.threshold} deposits to produce · {formatNaira(d.committedNgn)} committed
+            {d.topSize ? ` · mostly ${d.topSize}` : ""}
+            {d.topColour ? ` in ${d.topColour}` : ""}
+            {d.customCount ? ` · ${d.customCount} made to measure` : ""}
+          </span>
+          <SampleTag show={sample} />
         </p>
-        {!cancelled && (
-          <button className="pw-btn pw-btn--destructive self-start print:hidden" onClick={onCancel}>
-            Cancel and refund deposits
-          </button>
+
+        {producing && <ProductionPanel designId={d.id} csvHref={csvHref} refresh={report} />}
+        {cancelled && <RefundPanel designId={d.id} refresh={report} />}
+
+        {!producing && !cancelled && (
+          <div className="flex flex-col gap-2 print:hidden">
+            {recommended && (
+              <button className={`pw-btn ${actionClass[recommended]} self-start`} onClick={() => onAction(recommended)}>
+                {actionLabel[recommended]}
+              </button>
+            )}
+            <details className="body-sm">
+              <summary className="cursor-pointer text-muted">
+                {recommended ? "Decide differently" : "Decide now anyway"}
+              </summary>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {others.map((a) => (
+                  <button key={a} className="pw-btn pw-btn--secondary" onClick={() => onAction(a)}>
+                    {actionLabel[a]}
+                  </button>
+                ))}
+              </div>
+            </details>
+          </div>
         )}
       </div>
     </li>
+  );
+}
+
+/** Depositors on one design, refreshed with the report so refund statuses update live. */
+function useDepositors(designId: string, refresh: unknown) {
+  const [data, setData] = useState<{ brand: string; design: { title: string }; depositors: Depositor[] } | null>(null);
+  useEffect(() => {
+    let live = true;
+    fetch(`/api/designs/${designId}/deposits`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((body) => live && body && setData(body));
+    return () => {
+      live = false;
+    };
+  }, [designId, refresh]);
+  return data;
+}
+
+function ProductionPanel({ designId, csvHref, refresh }: { designId: string; csvHref: string; refresh: unknown }) {
+  const data = useDepositors(designId, refresh);
+  return (
+    <div className="flex flex-col gap-3 border-t border-line pt-3">
+      <div className="flex flex-wrap gap-2 print:hidden">
+        <a className="pw-btn pw-btn--secondary" href={csvHref}>
+          <DownloadIcon /> Production sheet (CSV)
+        </a>
+        <button className="pw-btn pw-btn--secondary" onClick={() => window.print()}>
+          <PrinterIcon /> Print
+        </button>
+      </div>
+      <h4 className="h4">Tell your depositors</h4>
+      <p className="body-sm text-muted">Each button opens WhatsApp with the message ready. Nothing is sent until you press send.</p>
+      {!data ? (
+        <p role="status" className="body-sm flex items-center gap-2 text-muted">
+          <Loader /> Loading depositors…
+        </p>
+      ) : data.depositors.length === 0 ? (
+        <p className="body-sm text-muted">No deposits on this design yet.</p>
+      ) : (
+        <ul className="flex flex-col divide-y divide-line">
+          {data.depositors.map((p) => {
+            const href = productionWhatsappLink(p.phone, {
+              design: data.design.title,
+              brand: data.brand,
+              deposit: formatNaira(p.amountNgn),
+            });
+            return (
+              <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <span className="flex flex-col">
+                  <span className="body">{p.name ?? "Customer"}</span>
+                  <span className="body-sm text-muted">
+                    {[formatNaira(p.amountNgn), p.custom ? "Made to measure" : p.size, p.colour].filter(Boolean).join(" · ")}
+                  </span>
+                </span>
+                {href ? (
+                  <a className="pw-btn pw-btn--secondary" href={href} target="_blank" rel="noreferrer">
+                    <MessageIcon /> WhatsApp
+                  </a>
+                ) : (
+                  <span className="body-sm text-muted">{p.email ?? "No phone number"}</span>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function RefundPanel({ designId, refresh }: { designId: string; refresh: unknown }) {
+  const data = useDepositors(designId, refresh);
+  if (!data) return null;
+  if (data.depositors.length === 0) return <p className="body-sm text-muted">There were no deposits to refund.</p>;
+  return (
+    <div className="flex flex-col gap-2 border-t border-line pt-3">
+      <h4 className="h4">Refunds</h4>
+      <ul className="flex flex-col divide-y divide-line">
+        {data.depositors.map((p) => (
+          <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+            <span className="body">
+              {p.name ?? "Customer"} · {formatNaira(p.amountNgn)}
+            </span>
+            {p.status === "refunded" ? (
+              <span className="pw-badge pw-badge--success">
+                <CheckIcon /> Refunded
+              </span>
+            ) : p.refundError ? (
+              <span className="pw-badge pw-badge--error" title={p.refundError}>
+                Refund failed
+              </span>
+            ) : p.refundRequestedAt ? (
+              <span className="pw-badge pw-badge--info">Refund requested</span>
+            ) : (
+              <span className="pw-badge pw-badge--neutral">Not refunded yet</span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+const verb: Record<Action, string> = { make: "make it", change: "change it", drop: "drop it" };
+
+/** States exactly what the action will do before it happens. */
+function ConfirmDialog({
+  pending,
+  report,
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  pending: { design: DesignStats; action: Action } | null;
+  report: Report;
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dlg = ref.current;
+    if (!dlg) return;
+    if (pending && !dlg.open) dlg.showModal();
+    if (!pending && dlg.open) dlg.close();
+  }, [pending]);
+
+  let title = "";
+  let points: ReactNode[] = [];
+  let confirm = "";
+  if (pending) {
+    const { design: d, action } = pending;
+    const deps = `${d.deposits} deposit${d.deposits === 1 ? "" : "s"}`;
+    if (action === "make") {
+      title = `Make ${d.title}?`;
+      confirm = "Mark as In production";
+      points = [
+        <>Marks {d.title} as “In production”.</>,
+        <>Opens the production sheet for its {deps}.</>,
+        <>Lists each depositor with a WhatsApp button and a ready message. Nothing is sent automatically.</>,
+      ];
+    } else if (action === "drop") {
+      title = `Drop ${d.title}?`;
+      confirm = d.deposits ? `Drop and refund ${formatNaira(d.committedNgn)}` : "Drop it";
+      points = [
+        d.deposits ? (
+          <>
+            Refunds all {deps}, <strong>{formatNaira(d.committedNgn)}</strong> in total, through Paystack (test mode).
+            {report.sample && " These are sample deposits, so no money moves."}
+          </>
+        ) : (
+          <>There are no deposits to refund.</>
+        ),
+        <>Removes {d.title} from your campaign page.</>,
+        <>This can’t be undone.</>,
+      ];
+    } else {
+      title = `Make a v2 of ${d.title}?`;
+      confirm = "Create the v2 draft";
+      points = [
+        <>Creates a draft campaign, “{report.campaign.title} — v2”, with a copy of {d.title}.</>,
+        <>Pins this reason at the top so you can change its colour, price or length: “{d.verdict.reason}”</>,
+        <>{d.title} stays here unchanged until you choose Make or Drop on it.</>,
+      ];
+    }
+  }
+  const override = pending && actionFor[pending.design.verdict.kind] !== pending.action;
+
+  return (
+    <dialog
+      ref={ref}
+      aria-label={title}
+      onClose={onCancel}
+      onClick={(e) => e.target === ref.current && !busy && onCancel()}
+      className="m-auto w-[calc(100%-2rem)] max-w-[480px] rounded-lg border border-line bg-raised p-0 text-ink shadow-[var(--shadow-float)] backdrop:bg-[rgb(37_33_31/0.45)]"
+    >
+      {pending && (
+        <div className="flex flex-col gap-4 p-6">
+          <h2 className="h3">{title}</h2>
+          {override && (
+            <Alert tone="warning" title={`The verdict is “${pending.design.verdict.label}”`}>
+              <p>
+                {pending.design.verdict.reason} You’re choosing to {verb[pending.action]} anyway.
+              </p>
+            </Alert>
+          )}
+          <p className="body">This will:</p>
+          <ul className="body flex list-disc flex-col gap-1.5 pl-5">
+            {points.map((p, i) => (
+              <li key={i}>{p}</li>
+            ))}
+          </ul>
+          <div className="flex flex-wrap justify-end gap-2">
+            <button className="pw-btn pw-btn--secondary" onClick={onCancel} disabled={busy}>
+              Cancel
+            </button>
+            <button
+              className={`pw-btn ${pending.action === "drop" ? "pw-btn--destructive" : "pw-btn--primary"}`}
+              onClick={onConfirm}
+              disabled={busy}
+              aria-busy={busy}
+            >
+              {busy && <Loader />}
+              {confirm}
+            </button>
+          </div>
+        </div>
+      )}
+    </dialog>
   );
 }
