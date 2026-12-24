@@ -55,5 +55,16 @@ export const POST = handle(async (req: Request) => {
     }
   }
 
+  if (event.event === "refund.failed") {
+    const ref = event.data.transaction_reference ?? event.data.reference;
+    if (ref) {
+      await db
+        .from("preorders")
+        .update({ refund_error: "Paystack couldn’t complete the refund" } as never)
+        .eq("paystack_reference", ref)
+        .eq("status", "paid");
+    }
+  }
+
   return json({ ok: true });
 });

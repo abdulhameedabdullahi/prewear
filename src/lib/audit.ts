@@ -9,7 +9,10 @@ export type AuditAction =
   | "payment.paid"
   | "payment.failed"
   | "refund.requested"
-  | "campaign.closed";
+  | "campaign.closed"
+  | "design.produced"
+  | "design.dropped"
+  | "design.revised";
 
 export async function audit(actor: string, action: AuditAction, entity: string, entityId?: string, meta?: object) {
   const { error } = await adminClient()

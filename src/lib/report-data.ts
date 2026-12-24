@@ -90,3 +90,13 @@ export function recommend(ranked: DesignStats[]): string {
   if (best.deposits < best.threshold) sentence += ` It needs ${best.threshold - best.deposits} more to reach your threshold.`;
   return sentence;
 }
+
+/**
+ * The verdict a design has right now, for the audit log of a Make / Change / Drop action, so the
+ * log shows whether the designer followed the verdict or overrode it.
+ */
+export async function currentVerdict(campaignId: string, designId: string) {
+  const report = await buildReport(campaignId);
+  const d = report.designs.find((x) => x.id === designId);
+  return d ? { kind: d.verdict.kind, reason: d.verdict.reason } : null;
+}
