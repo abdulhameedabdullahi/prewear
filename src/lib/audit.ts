@@ -12,7 +12,8 @@ export type AuditAction =
   | "campaign.closed"
   | "design.produced"
   | "design.dropped"
-  | "design.revised";
+  | "design.revised"
+  | "judge.enabled";
 
 export async function audit(actor: string, action: AuditAction, entity: string, entityId?: string, meta?: object) {
   const { error } = await adminClient()

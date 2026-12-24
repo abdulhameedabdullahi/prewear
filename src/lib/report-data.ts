@@ -24,7 +24,7 @@ export async function buildReport(campaignId: string): Promise<Report> {
   const list = (designs ?? []) as Design[];
   const ids = list.map((d) => d.id);
 
-  const [{ data: tryons }, { data: reactions }, { data: preorders }] = await Promise.all([
+  const [{ data: tryons }, { data: reactions }, { data: preorders }, { data: views }] = await Promise.all([
     db.from("tryons").select("design_id, photos!inner(shopper_id)").in("design_id", ids).eq("status", "done"),
     db.from("reactions").select("shopper_id, design_id, choice, before_choice").in("design_id", ids),
     // "paid" excludes refunded deposits, which move to "refunded".
@@ -33,6 +33,7 @@ export async function buildReport(campaignId: string): Promise<Report> {
       .select("shopper_id, design_id, amount_ngn, quantity, colour, size, measurements")
       .in("design_id", ids)
       .eq("status", "paid"),
+    db.from("design_views").select("design_id, shopper_id").in("design_id", ids),
   ]);
 
   type T = { design_id: string; photos: { shopper_id: string } };
@@ -60,6 +61,11 @@ export async function buildReport(campaignId: string): Promise<Report> {
       title: d.title,
       status: d.status,
       tryonBlocked: Boolean(d.tryon_blocked_reason),
+      // Anyone who tried it on also saw it, even if the view wasn't recorded.
+      saw: new Set([
+        ...((views ?? []) as { design_id: string; shopper_id: string }[]).filter((v) => v.design_id === d.id).map((v) => v.shopper_id),
+        ...triedOn,
+      ]).size,
       priceNgn: d.price_ngn,
       minOrder: d.min_order_pieces,
       breakEven: d.break_even_pieces,

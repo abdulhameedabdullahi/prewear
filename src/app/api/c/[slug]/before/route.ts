@@ -3,6 +3,7 @@ import { handle, HttpError, json, parseJson } from "@/lib/http";
 import { requireShopper } from "@/lib/shopper-session";
 import { adminClient } from "@/lib/supabase/admin";
 import { beforeBody } from "@/lib/validation/schemas";
+import { recordViews } from "@/lib/design-views";
 
 /**
  * "Sample vs. you": the shopper's answer to each design's sample photo, before the try-on.
@@ -35,5 +36,7 @@ export const POST = handle(async (req: Request, ctx: RouteContext<"/api/c/[slug]
       .upsert(rows as never, { onConflict: "shopper_id,design_id", ignoreDuplicates: true });
     if (error) throw error;
   }
+  // Every design is on the "before" screen, answered or not: they all count as seen.
+  await recordViews(shopperId, campaign.id, body.answers.map((a) => a.designId));
   return json({ ok: true });
 });

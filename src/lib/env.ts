@@ -9,7 +9,11 @@ const schema = z.object({
   CLOTHSY_API_KEY: z.string().optional(),
   CLOTHSY_MOCK: z.string().optional(),
   CREDIT_HARD_STOP: z.coerce.number().int().positive().default(95),
-  TRYONS_PER_SHOPPER: z.coerce.number().int().positive().default(5),
+  /**
+   * Judge mode: a shopper who opens a campaign link with ?judge=<this code> has the per-shopper
+   * try-on caps lifted for that session only. Unset = judge mode off. Use 8+ characters.
+   */
+  JUDGE_CODE: z.string().min(8).optional(),
   PAYSTACK_SECRET_KEY: z
     .string()
     .refine((k) => k === "" || k.startsWith("sk_test_"), "PreWear runs Paystack in test mode only")

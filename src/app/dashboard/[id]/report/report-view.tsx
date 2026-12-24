@@ -259,6 +259,7 @@ function DesignCard({
   const showCashGap = producing || (!cancelled && d.verdict.kind === "make");
   // Reaction statistics need MIN_TRYONS_FOR_STATS valid try-ons; deposits always show.
   const funnel = [
+    [d.saw, "saw it"],
     [d.tryons, "valid try-ons"],
     ...(d.statsEnough
       ? ([

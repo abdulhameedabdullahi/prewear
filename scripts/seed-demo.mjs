@@ -244,6 +244,13 @@ async function seedCampaign({ slug, title, status, publishedDaysAgo, closesInDay
     return photoOf.get(s.id);
   }
 
+  // Exposure: every sample shopper saw every design (the "before" screen shows them all).
+  must(
+    await db
+      .from("design_views")
+      .insert(designs.flatMap((d) => shoppers.map((s) => ({ shopper_id: s.id, design_id: d.id, seen_at: new Date(start).toISOString() })))),
+  );
+
   for (const [j, d] of designs.entries()) {
     const sc = scenarios[j];
     if (!sc) continue;

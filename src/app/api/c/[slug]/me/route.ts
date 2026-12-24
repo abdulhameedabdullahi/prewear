@@ -2,6 +2,7 @@ import { campaignBySlug } from "@/lib/campaigns";
 import { handle, json } from "@/lib/http";
 import { currentShopperId } from "@/lib/shopper-session";
 import { adminClient } from "@/lib/supabase/admin";
+import { creditStatus } from "@/lib/tryon/credit-guard";
 
 const noStore = { headers: { "Cache-Control": "no-store" } };
 
@@ -10,11 +11,16 @@ export const GET = handle(async (_req: Request, ctx: RouteContext<"/api/c/[slug]
   const { slug } = await ctx.params;
   const campaign = await campaignBySlug(slug);
   const shopperId = await currentShopperId(campaign.id);
+  // Shown in the flow: "Demo credits running low" from CREDITS_LOW_AT, a clear message at the stop.
+  const credits = await creditStatus().then(
+    (c) => ({ low: c.low, stopped: c.stopped }),
+    () => ({ low: false, stopped: false }),
+  );
   if (!shopperId)
-    return json({ consented: false, hasPhoto: false, beforeDone: false, reactions: [], preorders: [] }, noStore);
+    return json({ consented: false, hasPhoto: false, beforeDone: false, reactions: [], preorders: [], credits, judge: false }, noStore);
 
   const db = adminClient();
-  const [{ count: photos }, { data: reactions }, { data: preorders }, { count: before }] = await Promise.all([
+  const [{ count: photos }, { data: reactions }, { data: preorders }, { count: before }, { data: me }] = await Promise.all([
     db
       .from("photos")
       .select("id", { count: "exact", head: true })
@@ -28,6 +34,7 @@ export const GET = handle(async (_req: Request, ctx: RouteContext<"/api/c/[slug]
       .select("id", { count: "exact", head: true })
       .eq("shopper_id", shopperId)
       .not("before_at", "is", null),
+    db.from("shoppers").select("judge_at").eq("id", shopperId).maybeSingle<{ judge_at: string | null }>(),
   ]);
   return json(
     {
@@ -36,6 +43,8 @@ export const GET = handle(async (_req: Request, ctx: RouteContext<"/api/c/[slug]
       beforeDone: (before ?? 0) > 0,
       reactions: reactions ?? [],
       preorders: preorders ?? [],
+      credits,
+      judge: Boolean(me?.judge_at),
     },
     noStore,
   );

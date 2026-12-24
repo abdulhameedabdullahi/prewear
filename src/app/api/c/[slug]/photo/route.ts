@@ -4,7 +4,7 @@ import { handle, HttpError, json, parseJson } from "@/lib/http";
 import { requireShopper } from "@/lib/shopper-session";
 import { adminClient, BUCKETS } from "@/lib/supabase/admin";
 import { normalisePhoto, readUpload } from "@/lib/images";
-import { checkFile, checkNotSameImage, checkShopperPhoto, type CheckFailure } from "@/lib/tryon/checks";
+import { checkFile, checkNotSameImage, checkShopperPhoto, dHash, type CheckFailure } from "@/lib/tryon/checks";
 import { campaignGarments } from "@/lib/tryon/pipeline";
 import { clientIp, sha256 } from "@/lib/crypto";
 import { rateLimit } from "@/lib/rate-limit";
@@ -63,7 +63,7 @@ export const POST = handle(async (req: Request, ctx: RouteContext<"/api/c/[slug]
 
   const { data, error } = await db
     .from("photos")
-    .insert({ shopper_id: shopperId, storage_path: path, sha256: hash, pose: parsePose(form.get("pose")), timings: { submitted, uploaded: Date.now() } } as never)
+    .insert({ shopper_id: shopperId, storage_path: path, sha256: hash, pose: parsePose(form.get("pose")), dhash: (await dHash(clean)).toString(16).padStart(16, "0"), timings: { submitted, uploaded: Date.now() } } as never)
     .select("id")
     .single<{ id: string }>();
   if (error) throw error;

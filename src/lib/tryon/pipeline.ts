@@ -1,4 +1,5 @@
 import "server-only";
+import { after } from "next/server";
 import { adminClient, BUCKETS } from "@/lib/supabase/admin";
 import { logTryon, provider, providerNamed, type ImageFile, type TryOnProvider } from "@/lib/tryon/provider";
 import { assertCanSpend } from "@/lib/tryon/credit-guard";
@@ -21,6 +22,7 @@ import {
 import { codeOf, GARMENT_REJECTED_MESSAGE, planFor, TRY_AGAIN_SHORTLY } from "@/lib/tryon/errors";
 import type { Stage, Timings } from "@/lib/tryon/latency";
 import type { Landmark } from "@/lib/tryon/fidelity";
+import { hexDistance, informativeHash, PHOTO_CACHE_MAX_DISTANCE } from "@/lib/tryon/caps";
 
 export type TryOnRow = {
   id: string;
@@ -64,8 +66,43 @@ type Photo = {
   shopper_id: string;
   storage_path: string;
   sha256: string;
+  dhash?: string | null;
   timings?: Timings | null;
 };
+
+/** Who is asking: for the per-IP cap and judge mode (lib/tryon/caps.ts). */
+export type StartContext = { ipHash: string | null; judge: boolean };
+
+/**
+ * The same shopper uploaded a near-identical photo before (a re-take in the same pose, or the
+ * same picture re-saved): reuse that try-on instead of paying for another. Only the shopper's
+ * own photos are searched, never anyone else's.
+ */
+async function findNearDuplicate(photo: Photo, designId: string) {
+  if (!photo.dhash || !informativeHash(photo.dhash)) return null;
+  const db = adminClient();
+  const { data: mine } = await db
+    .from("photos")
+    .select("sha256, dhash")
+    .eq("shopper_id", photo.shopper_id)
+    .is("deleted_at", null)
+    .neq("id", photo.id)
+    .not("dhash", "is", null);
+  const close = ((mine ?? []) as { sha256: string; dhash: string }[])
+    .filter((p) => informativeHash(p.dhash) && hexDistance(p.dhash, photo.dhash!) <= PHOTO_CACHE_MAX_DISTANCE)
+    .map((p) => p.sha256);
+  if (!close.length) return null;
+  const { data } = await db
+    .from("tryons")
+    .select("id, status")
+    .in("photo_hash", close)
+    .eq("design_id", designId)
+    .in("status", ["queued", "pending", "done"])
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle<{ id: string; status: TryOnRow["status"] }>();
+  return data;
+}
 
 /** Clothsy keeps uploaded images for 24 hours; reuse an id for a little less than that. */
 const IMAGE_ID_TTL_MS = 23 * 3_600_000;
@@ -121,11 +158,15 @@ async function enqueueOne(
   person: () => Promise<ImageFile>,
   clickId: string,
   p: TryOnProvider,
+  who: StartContext,
+  serial: <T>(fn: () => Promise<T>) => Promise<T>,
 ): Promise<Enqueued> {
   const db = adminClient();
 
-  // F11 cache: never re-run a finished, running or queued pair.
-  const cached = await findCached(photo.sha256, design.id);
+  // F11 cache: never re-run a finished, running or queued pair, nor a near-identical photo of
+  // the same shopper.
+  const [exact, near] = await Promise.all([findCached(photo.sha256, design.id), findNearDuplicate(photo, design.id)]);
+  const cached = exact ?? near;
   if (cached) return { designId: design.id, tryonId: cached.id, status: cached.status };
 
   if (design.tryon_blocked_reason) {
@@ -142,26 +183,40 @@ async function enqueueOne(
     throw new HttpError(422, stop.message, stop.code);
   }
 
-  await assertCanSpend({ shopperId: photo.shopper_id, campaignId: campaign.id, campaignCap: campaign.tryon_cap });
+  // Cap check and insert one design at a time (see startTryons), so each check counts the rows
+  // queued just before it.
+  const { row, error } = await serial(async () => {
+    await assertCanSpend({
+      shopperId: photo.shopper_id,
+      campaignId: campaign.id,
+      campaignCap: campaign.tryon_cap,
+      designId: design.id,
+      ipHash: who.ipHash,
+      judge: who.judge,
+    });
 
-  const now = Date.now();
-  const { data: row, error } = await db
-    .from("tryons")
-    .insert({
-      photo_id: photo.id,
-      photo_hash: photo.sha256,
-      design_id: design.id,
-      status: "queued",
-      queued_at: new Date(now).toISOString(),
-      // One key per shopper click and design, kept on the row and sent on every retry, so Clothsy
-      // never starts (or charges for) the same try-on twice. 8–128 chars of [A-Za-z0-9_-].
-      idempotency_key: `${clickId}_${design.id.slice(0, 8)}`,
-      timings: { ...(photo.timings ?? {}), checked: now },
-      checks: { version: 1, provider: p.name, input: inputs.metrics } satisfies TryonChecks,
-    } as never)
-    .select("id, status")
-    .single<{ id: string; status: TryOnRow["status"] }>();
-  if (error) {
+    const now = Date.now();
+    const { data: row, error } = await db
+      .from("tryons")
+      .insert({
+        photo_id: photo.id,
+        photo_hash: photo.sha256,
+        design_id: design.id,
+        status: "queued",
+        queued_at: new Date(now).toISOString(),
+        // One key per shopper click and design, kept on the row and sent on every retry, so Clothsy
+        // never starts (or charges for) the same try-on twice. 8–128 chars of [A-Za-z0-9_-].
+        idempotency_key: `${clickId}_${design.id.slice(0, 8)}`,
+        timings: { ...(photo.timings ?? {}), checked: now },
+        ip_hash: who.ipHash,
+        judge: who.judge,
+        checks: { version: 1, provider: p.name, input: inputs.metrics } satisfies TryonChecks,
+      } as never)
+      .select("id, status")
+      .single<{ id: string; status: TryOnRow["status"] }>();
+    return { row, error };
+  });
+  if (error || !row) {
     // Unique (photo_hash, design_id) race: someone else just queued it.
     const again = await findCached(photo.sha256, design.id);
     if (again) return { designId: design.id, tryonId: again.id, status: again.status };
@@ -171,7 +226,7 @@ async function enqueueOne(
 }
 
 /** Queue try-ons for every design, then start as many as the limit allows. One design's failure never blocks the others. */
-export async function startTryons(campaign: Campaign, designs: Design[], photo: Photo, clickId: string) {
+export async function startTryons(campaign: Campaign, designs: Design[], photo: Photo, clickId: string, who: StartContext) {
   const p = provider();
   // The mock returns the garment as the "result": in production that would look like a broken
   // try-on, so only the seeded demo may use it there.
@@ -181,8 +236,18 @@ export async function startTryons(campaign: Campaign, designs: Design[], photo: 
   }
   let person: Promise<ImageFile> | undefined;
   const getPerson = () => (person ??= downloadImage(BUCKETS.photos, photo.storage_path));
-  const results = await Promise.allSettled(designs.map((d) => enqueueOne(campaign, d, photo, getPerson, clickId, p)));
-  await pumpQueue();
+  // Designs are checked in parallel, but their cap check and insert run one at a time: each cap
+  // check then sees the try-ons queued just before it, so a single click can't overshoot a cap.
+  let chain: Promise<unknown> = Promise.resolve();
+  const serial = <T,>(fn: () => Promise<T>): Promise<T> => {
+    const next = chain.then(fn, fn);
+    chain = next.catch(() => undefined);
+    return next;
+  };
+  const results = await Promise.allSettled(designs.map((d) => enqueueOne(campaign, d, photo, getPerson, clickId, p, who, serial)));
+  // Start what the limit allows once the response has gone (next/server after()): the shopper
+  // sees "queued" at once, and every poll moves the queue too, so nothing waits on this.
+  after(pumpQueue);
   return results.map((r, i): Enqueued =>
     r.status === "fulfilled"
       ? r.value
@@ -349,7 +414,7 @@ async function referenceImages(row: TryOnRow): Promise<{ garment?: Buffer; perso
 /** Poll once. Moves the queue, and only talks to the provider while the row is pending there. */
 export async function refreshTryon(id: string) {
   const db = adminClient();
-  await pumpQueue();
+  after(pumpQueue);
   const { data: row } = await db.from("tryons").select("*").eq("id", id).maybeSingle<TryOnRow>();
   if (!row) throw new HttpError(404, "Try-on not found", "NOT_FOUND");
   if (row.status !== "pending" || !row.clothsy_id) return row;

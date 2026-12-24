@@ -10,6 +10,7 @@ import type { TryonChecks } from "@/lib/tryon/pipeline";
 import { Monogram } from "@/components/pw/logo";
 import { latencySummary, type Timings } from "@/lib/tryon/latency";
 import { FIDELITY } from "@/lib/tryon/fidelity";
+import { CREDITS_LOW_AT, PER_IP_PER_HOUR, PER_SHOPPER_PER_CAMPAIGN, PER_SHOPPER_PER_DESIGN } from "@/lib/tryon/caps";
 
 export const metadata: Metadata = { title: "Admin" };
 
@@ -49,7 +50,7 @@ async function AdminStats() {
 
   const db = adminClient();
   const active = activeProviderName();
-  const [used, remaining, { data: recent }, { data: timed }] = await Promise.all([
+  const [used, remaining, { data: recent }, { data: timed }, { data: judges }, { count: judgeTryons }] = await Promise.all([
     creditsUsed(),
     // Clothsy's balance whenever a key is set, even while the mock is active.
     env().CLOTHSY_API_KEY ? providerNamed("clothsy").credits!().catch(() => null) : Promise.resolve(null),
@@ -67,6 +68,14 @@ async function AdminStats() {
       .not("timings->accepted", "is", null)
       .order("created_at", { ascending: false })
       .limit(500),
+    // Judge mode: every session that used the code, and the try-ons started under it.
+    db
+      .from("shoppers")
+      .select("id, judge_at, campaigns(title)")
+      .not("judge_at", "is", null)
+      .order("judge_at", { ascending: false })
+      .limit(20),
+    db.from("tryons").select("id", { count: "exact", head: true }).eq("judge", true),
   ]);
   const stages = latencySummary(((timed ?? []) as { timings: Timings }[]).map((t) => t.timings));
   const secs = (ms: number | null) => (ms == null ? "–" : ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
@@ -85,7 +94,10 @@ async function AdminStats() {
   return (
     <div className="flex flex-col gap-6">
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <Stat label="Credits used (ledger)" value={`${used} / ${env().CREDIT_HARD_STOP}`} />
+        <Stat
+          label={used >= CREDITS_LOW_AT ? "Credits used · RUNNING LOW" : "Credits used (ledger)"}
+          value={`${used} / ${env().CREDIT_HARD_STOP}`}
+        />
         <Stat label="Clothsy credits left" value={remaining == null ? "–" : String(remaining)} />
         <Stat label="Latency p50" value={p50 ? `${(p50 / 1000).toFixed(1)} s` : "–"} />
         <Stat label="Latency p90" value={p90 ? `${(p90 / 1000).toFixed(1)} s` : "–"} />
@@ -111,6 +123,38 @@ async function AdminStats() {
           <p className="body-sm text-muted">
             Set by CLOTHSY_MOCK and CLOTHSY_API_KEY; read on every try-on, so a change applies without a restart.
           </p>
+        </div>
+      </div>
+
+      {used >= CREDITS_LOW_AT && (
+        <p className="pw-alert pw-alert--warning body-sm">
+          Demo credits running low: {used} used, warning from {CREDITS_LOW_AT}, try-ons stop at {env().CREDIT_HARD_STOP}. Shoppers
+          see the same warning.
+        </p>
+      )}
+
+      <div className="pw-card">
+        <div className="pw-card__body gap-2! p-5!">
+          <span className="overline text-muted">Limits</span>
+          <p className="body-sm">
+            {PER_SHOPPER_PER_DESIGN} per shopper per design · {PER_SHOPPER_PER_CAMPAIGN} per shopper per campaign ·{" "}
+            {PER_IP_PER_HOUR} per IP per hour · campaign cap set per campaign · hard stop {env().CREDIT_HARD_STOP} credits.
+          </p>
+          <span className="overline mt-2 text-muted">Judge mode</span>
+          <p className="body-sm">
+            {env().JUDGE_CODE ? "On (JUDGE_CODE is set)." : "Off (JUDGE_CODE not set)."} {judges?.length ?? 0} session
+            {judges?.length === 1 ? "" : "s"} used it; {judgeTryons ?? 0} try-on{judgeTryons === 1 ? "" : "s"} started in judge mode.
+            It lifts only the two per-shopper caps.
+          </p>
+          {!!judges?.length && (
+            <ul className="caption text-muted">
+              {(judges as unknown as { id: string; judge_at: string; campaigns: { title: string } | null }[]).map((j) => (
+                <li key={j.id}>
+                  {new Date(j.judge_at).toLocaleString("en-NG")} · {j.campaigns?.title ?? "–"} · shopper {j.id.slice(0, 8)}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       </div>
 

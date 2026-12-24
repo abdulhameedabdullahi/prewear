@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { seededOrder } from "@/lib/shuffle";
+import { CAP_MESSAGES } from "@/lib/tryon/caps";
 import { formatNaira } from "@/lib/format";
 import { PhotoError, preparePhoto } from "@/lib/client/resize";
 import { poseCheckPhoto, poseCheckResult, preloadPose } from "@/lib/client/pose";
@@ -75,6 +76,7 @@ const no = (n: number, of: number) => `No. ${String(n).padStart(2, "0")} / ${Str
  * "" on the server and during hydration: the designer's own order.
  */
 const SEED_KEY = "pw-order-seed";
+const JUDGE_KEY = "pw-judge-code";
 function readSeed() {
   try {
     let seed = localStorage.getItem(SEED_KEY);
@@ -96,10 +98,36 @@ export function CustomerFlow(allProps: Props) {
   const props = { ...allProps, designs: seededOrder(allProps.designs, seed) };
   const [step, setStep] = useState<Step>("intro");
   const [tryons, setTryons] = useState<Record<string, TryOnState>>({});
+  const [credits, setCredits] = useState<{ low: boolean; stopped: boolean }>({ low: false, stopped: false });
+  const [judge, setJudge] = useState<"off" | "on" | "refused">("off");
+
+  // Judge mode: a ?judge=<code> link. The code is taken out of the address bar straight away (so
+  // it isn't shared by copying the link) and sent once this browser has a shopper session.
+  async function sendJudgeCode() {
+    const code = sessionStorage.getItem(JUDGE_KEY);
+    if (!code) return;
+    const { ok } = await api(`/api/c/${props.slug}/judge`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code }),
+    });
+    sessionStorage.removeItem(JUDGE_KEY);
+    setJudge(ok ? "on" : "refused");
+  }
 
   // Resume after reload: skip consent/photo if this browser already did them.
   useEffect(() => {
+    const url = new URL(window.location.href);
+    const code = url.searchParams.get("judge");
+    if (code) {
+      sessionStorage.setItem(JUDGE_KEY, code);
+      url.searchParams.delete("judge");
+      window.history.replaceState(null, "", url);
+    }
     api(`/api/c/${props.slug}/me`).then(({ body }) => {
+      if (body.credits) setCredits(body.credits);
+      if (body.judge) setJudge("on");
+      if (body.consented) sendJudgeCode();
       if (body.hasPhoto) startTryons();
       else if (body.consented) setStep(body.beforeDone ? "photo" : "before");
     });
@@ -157,7 +185,38 @@ export function CustomerFlow(allProps: Props) {
       )}
 
       {step === "intro" && <Intro {...allProps} onStart={() => setStep("consent")} />}
-      {step === "consent" && <Consent {...props} onDone={() => setStep("before")} />}
+      {judge === "on" && (
+        <Alert tone="info" title="Judge mode">
+          <p>Per-shopper try-on limits are lifted for this session.</p>
+        </Alert>
+      )}
+      {judge === "refused" && (
+        <Alert tone="error" title="Judge mode not on">
+          <p>That judge code wasn’t accepted. The usual try-on limits apply.</p>
+        </Alert>
+      )}
+      {step !== "intro" && credits.stopped ? (
+        <Alert tone="warning" title="Try-ons paused">
+          <p>{CAP_MESSAGES.CREDIT_STOP}</p>
+        </Alert>
+      ) : (
+        step !== "intro" &&
+        credits.low && (
+          <Alert tone="info" title="Demo credits running low">
+            <p>Try-ons may pause soon. Everything else keeps working.</p>
+          </Alert>
+        )
+      )}
+
+      {step === "consent" && (
+        <Consent
+          {...props}
+          onDone={() => {
+            sendJudgeCode();
+            setStep("before");
+          }}
+        />
+      )}
       {step === "before" && <BeforeStep {...props} onDone={() => setStep("photo")} />}
       {step === "photo" && <PhotoStep {...props} onDone={startTryons} />}
       {step === "gallery" && (
@@ -704,6 +763,14 @@ function DesignCard({
   onNext?: () => void;
 }) {
   const [choice, setChoice] = useState<Choice | null>(null);
+  // Exposure: this shopper saw this design (best-effort, once per design per shopper).
+  useEffect(() => {
+    api(`/api/c/${slug}/views`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ designIds: [design.id] }),
+    }).catch(() => null);
+  }, [slug, design.id]);
   const [colour, setColour] = useState(design.colourways[0] ?? "");
   const [size, setSize] = useState(design.sizes[0] ?? "");
   const [quantity, setQuantity] = useState(1);
