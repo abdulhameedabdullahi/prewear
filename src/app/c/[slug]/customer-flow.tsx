@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { seededOrder } from "@/lib/shuffle";
 import { formatNaira } from "@/lib/format";
 import { PhotoError, preparePhoto } from "@/lib/client/resize";
 import { poseCheckPhoto, poseCheckResult, preloadPose } from "@/lib/client/pose";
@@ -69,7 +70,30 @@ const api = async (url: string, init?: RequestInit) => {
 
 const no = (n: number, of: number) => `No. ${String(n).padStart(2, "0")} / ${String(of).padStart(2, "0")}`;
 
-export function CustomerFlow(props: Props) {
+/**
+ * This browser's shuffle seed, made once and kept, so its design order is stable across reloads.
+ * "" on the server and during hydration: the designer's own order.
+ */
+const SEED_KEY = "pw-order-seed";
+function readSeed() {
+  try {
+    let seed = localStorage.getItem(SEED_KEY);
+    if (!seed) {
+      seed = crypto.randomUUID();
+      localStorage.setItem(SEED_KEY, seed);
+    }
+    return seed;
+  } catch {
+    return "";
+  }
+}
+const noSubscribe = () => () => {};
+
+export function CustomerFlow(allProps: Props) {
+  // From the "before" question on, each shopper sees the designs in their own random order, so
+  // the position on screen doesn't sway the answers. The intro keeps the designer's order.
+  const seed = useSyncExternalStore(noSubscribe, readSeed, () => "");
+  const props = { ...allProps, designs: seededOrder(allProps.designs, seed) };
   const [step, setStep] = useState<Step>("intro");
   const [tryons, setTryons] = useState<Record<string, TryOnState>>({});
 
@@ -132,7 +156,7 @@ export function CustomerFlow(props: Props) {
         </header>
       )}
 
-      {step === "intro" && <Intro {...props} onStart={() => setStep("consent")} />}
+      {step === "intro" && <Intro {...allProps} onStart={() => setStep("consent")} />}
       {step === "consent" && <Consent {...props} onDone={() => setStep("before")} />}
       {step === "before" && <BeforeStep {...props} onDone={() => setStep("photo")} />}
       {step === "photo" && <PhotoStep {...props} onDone={startTryons} />}

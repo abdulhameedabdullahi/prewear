@@ -101,7 +101,8 @@ const SIZES = ["M", "M", "M", "L", "S", "XL", "L", "M"];
 
 // Sample demand (fictional shoppers, no photos), written out exactly rather than drawn at random,
 // so each campaign shows the verdicts it is meant to. Each answer is [before answer from the sample
-// photo, after answer from the try-on, how many shoppers]; null before = skipped. `extraPieces`
+// photo, after answer from the try-on, how many shoppers]; null before = skipped; null after = saw
+// the try-on and left before answering again (counted as "no change"). `extraPieces`
 // gives that many depositors a second piece. The dashboard labels every number "Sample data".
 //
 // /c/demo is live (published 10 days ago, closing in 20: the pace projection is pieces × 3).
@@ -112,7 +113,7 @@ const LIVE = [
     answers: [
       ["yes", "buy", 6], ["maybe", "buy", 6], ["no", "buy", 3], [null, "buy", 1],
       ["maybe", "maybe", 5], ["yes", "maybe", 1], [null, "maybe", 2],
-      ["no", "no", 8], [null, "no", 2],
+      ["no", "no", 8], [null, "no", 2], ["maybe", null, 2],
     ],
   },
   {
@@ -121,7 +122,7 @@ const LIVE = [
     answers: [
       ["yes", "buy", 2], ["maybe", "buy", 2],
       ["maybe", "maybe", 7], ["yes", "maybe", 3], ["no", "maybe", 2], [null, "maybe", 1],
-      ["no", "no", 10], ["yes", "no", 1], ["maybe", "no", 2],
+      ["no", "no", 10], ["yes", "no", 1], ["maybe", "no", 2], ["yes", null, 1],
     ],
   },
   {
@@ -139,7 +140,7 @@ const CLOSED = [
   {
     // MAKE: 11 pieces ≥ target 10.
     minOrder: 10, breakEven: 10, moneyNeeded: 330_000, depositors: 10, extraPieces: 1,
-    answers: [["yes", "buy", 7], ["maybe", "buy", 5], ["maybe", "maybe", 4], ["no", "no", 6]],
+    answers: [["yes", "buy", 7], ["maybe", "buy", 5], ["maybe", "maybe", 4], ["no", "no", 6], ["no", null, 2]],
   },
   {
     // CHANGE: closed with 3 of 10; 8 maybes against 3 buys from 25 try-ons.

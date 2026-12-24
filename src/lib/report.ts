@@ -49,49 +49,91 @@ export type Report = {
   campaign: { title: string; brand: string; status: "draft" | "live" | "closed"; closesAt: string };
 };
 
-/** Below this many shoppers with both answers, the try-on effect shows raw counts only. */
-export const MIN_EFFECT_ANSWERS = 5;
+/**
+ * Below this many shoppers in the comparison, the try-on effect shows raw counts only: with
+ * fewer, one shopper is 10 percentage points or more, and a percentage would look more certain
+ * than it is.
+ */
+export const MIN_EFFECT_ANSWERS = 10;
+
+/** Always shown with the effect: it is what people said, not what they bought. */
+export const EFFECT_LABEL = "Change in stated intent (self-reported), not sales.";
+
+/** One shopper's answers about one design. */
+export type EffectAnswer = {
+  before: BeforeChoice | null;
+  after: AfterChoice | null;
+  /** They saw a try-on of this design that passed our checks (status done). */
+  passedTryon: boolean;
+  /** They paid a deposit for this design. */
+  deposited: boolean;
+};
 
 export type TryonEffect = {
-  /** Shoppers who answered both before (sample photo) and after (their try-on). */
+  /**
+   * Shoppers in the comparison: they answered from the sample photo AND saw themselves in a
+   * try-on that passed our checks. Anyone who then left without answering again is still here,
+   * counted as "no change".
+   */
   n: number;
   buyBefore: number;
   buyAfter: number;
   /** No or Maybe from the sample photo, then "I'd buy this" after the try-on. */
   movedUp: number;
-  /** Yes from the sample photo, then Maybe or Not for me after the try-on. */
+  /** Yes from the sample photo, then Maybe or Not for me after the try-on (or left). */
   movedDown: number;
+  /** Same answer both times, or left before answering again. */
+  unchanged: number;
+  /** Of `unchanged`: saw the try-on and left without answering again. */
+  left: number;
+  /** Answered from the sample photo, but never saw a try-on that passed the checks: not counted. */
+  noValidTryon: number;
+  /** Of the n: how many paid a deposit. The stronger signal: money, not words. */
+  deposited: number;
   enough: boolean;
   summary: string;
+  /** The deposits line, shown apart from the stated intent. */
+  depositsLine: string;
 };
 
 const shoppers = (n: number) => `${n} shopper${n === 1 ? "" : "s"}`;
 const pct = (part: number, whole: number) => `${Math.round((part / whole) * 100)}%`;
 
-/** "Sample vs. you": did seeing themselves in it change shoppers' minds? */
-export function tryonEffect(answers: { before: BeforeChoice | null; after: AfterChoice | null }[]): TryonEffect {
-  const both = answers.filter((a) => a.before && a.after);
-  const n = both.length;
-  const buyBefore = both.filter((a) => a.before === "yes").length;
-  const buyAfter = both.filter((a) => a.after === "buy").length;
-  const movedUp = both.filter((a) => a.before !== "yes" && a.after === "buy").length;
-  const movedDown = both.filter((a) => a.before === "yes" && a.after !== "buy").length;
+/** "Sample vs. you": did seeing themselves in it change what shoppers said they'd do? */
+export function tryonEffect(answers: EffectAnswer[]): TryonEffect {
+  const rated = answers.filter((a) => a.before);
+  const base = rated.filter((a) => a.passedTryon);
+  const n = base.length;
+  // Leaving without answering again counts as keeping the first answer: no change.
+  const afterOf = (a: EffectAnswer) => a.after ?? (a.before === "yes" ? "buy" : a.before === "maybe" ? "maybe" : "no");
+  const buyBefore = base.filter((a) => a.before === "yes").length;
+  const buyAfter = base.filter((a) => afterOf(a) === "buy").length;
+  const movedUp = base.filter((a) => a.before !== "yes" && afterOf(a) === "buy").length;
+  const movedDown = base.filter((a) => a.before === "yes" && afterOf(a) !== "buy").length;
+  const left = base.filter((a) => !a.after).length;
+  const unchanged = n - movedUp - movedDown;
+  const noValidTryon = rated.length - n;
+  const deposited = base.filter((a) => a.deposited).length;
   const enough = n >= MIN_EFFECT_ANSWERS;
 
+  const leftNote = left ? ` (${left} left before answering again)` : "";
   let summary: string;
   if (n === 0) {
-    summary = "No shopper has answered both before and after the try-on yet.";
+    summary = "No shopper has rated the sample photo and then seen a try-on of themselves yet.";
   } else if (!enough) {
     summary =
-      `Too few answers to judge yet: ${shoppers(n)} answered both. ` +
-      `Would buy: ${buyBefore} from the sample photo, ${buyAfter} after the try-on. ` +
-      `${movedUp} moved up, ${movedDown} moved down.`;
+      `Too few to judge yet: ${shoppers(n)} rated the sample photo, then saw themselves in it. ` +
+      `${movedUp} moved up to “I’d buy this”, ${movedDown} moved down, ${unchanged} didn’t change${leftNote}. ` +
+      `Would buy: ${buyBefore} from the sample photo, ${buyAfter} after the try-on.`;
   } else {
     summary =
-      `After seeing themselves in it, ${movedUp} of ${n} shoppers moved up to “I’d buy this”; ${movedDown} moved down. ` +
+      `Of ${n} shoppers who rated the sample photo, then saw themselves in it: ${movedUp} moved up to “I’d buy this”, ` +
+      `${movedDown} moved down, ${unchanged} didn’t change${leftNote}. ` +
       `Would buy: ${pct(buyBefore, n)} from the sample photo, ${pct(buyAfter, n)} after the try-on.`;
   }
-  return { n, buyBefore, buyAfter, movedUp, movedDown, enough, summary };
+  const depositsLine =
+    n === 0 ? "" : `Deposits, the stronger signal: ${deposited} of these ${n} paid one.`;
+  return { n, buyBefore, buyAfter, movedUp, movedDown, unchanged, left, noValidTryon, deposited, enough, summary, depositsLine };
 }
 
 /**

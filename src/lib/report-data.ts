@@ -26,7 +26,7 @@ export async function buildReport(campaignId: string): Promise<Report> {
 
   const [{ data: tryons }, { data: reactions }, { data: preorders }] = await Promise.all([
     db.from("tryons").select("design_id, photos!inner(shopper_id)").in("design_id", ids).eq("status", "done"),
-    db.from("reactions").select("design_id, choice, before_choice").in("design_id", ids),
+    db.from("reactions").select("shopper_id, design_id, choice, before_choice").in("design_id", ids),
     // "paid" excludes refunded deposits, which move to "refunded".
     db
       .from("preorders")
@@ -36,7 +36,7 @@ export async function buildReport(campaignId: string): Promise<Report> {
   ]);
 
   type T = { design_id: string; photos: { shopper_id: string } };
-  type R = { design_id: string; choice: AfterChoice | null; before_choice: BeforeChoice | null };
+  type R = { shopper_id: string; design_id: string; choice: AfterChoice | null; before_choice: BeforeChoice | null };
   type P = {
     shopper_id: string;
     design_id: string;
@@ -52,7 +52,9 @@ export async function buildReport(campaignId: string): Promise<Report> {
     const rs = ((reactions ?? []) as R[]).filter((r) => r.design_id === d.id);
     const ps = ((preorders ?? []) as P[]).filter((p) => p.design_id === d.id);
     // Shoppers, not try-ons: replacing a photo makes a second try-on of the same design.
+    // Only try-ons that passed our checks (status done; suspect ones are hidden from shoppers).
     const triedOn = new Set(((tryons ?? []) as unknown as T[]).filter((t) => t.design_id === d.id).map((t) => t.photos.shopper_id));
+    const depositorIds = new Set(ps.map((p) => p.shopper_id));
     const s = {
       id: d.id,
       title: d.title,
@@ -75,7 +77,14 @@ export async function buildReport(campaignId: string): Promise<Report> {
       topColour: top(ps.map((p) => p.colour)),
       customCount: ps.filter((p) => p.measurements).length,
       score: 0,
-      effect: tryonEffect(rs.map((r) => ({ before: r.before_choice, after: r.choice }))),
+      effect: tryonEffect(
+        rs.map((r) => ({
+          before: r.before_choice,
+          after: r.choice,
+          passedTryon: triedOn.has(r.shopper_id),
+          deposited: depositorIds.has(r.shopper_id),
+        })),
+      ),
     };
     return { ...s, score: scoreOf(s), verdict: verdictFor(s, timing) };
   });

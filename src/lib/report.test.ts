@@ -1,14 +1,38 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { MIN_EFFECT_ANSWERS, cashGap, productionWhatsappLink, tryonEffect, type AfterChoice, type BeforeChoice } from "./report.ts";
+import { EFFECT_LABEL, MIN_EFFECT_ANSWERS, cashGap, productionWhatsappLink, tryonEffect, type AfterChoice, type BeforeChoice } from "./report.ts";
 
-const a = (before: BeforeChoice | null, after: AfterChoice | null) => ({ before, after });
+/** One shopper: before answer, after answer, passed try-on (default yes), deposit (default no). */
+const a = (before: BeforeChoice | null, after: AfterChoice | null, passedTryon = true, deposited = false) => ({
+  before,
+  after,
+  passedTryon,
+  deposited,
+});
 const times = <T>(n: number, x: T) => Array.from({ length: n }, () => x);
 
 describe("tryonEffect", () => {
-  it("counts only shoppers who answered both before and after", () => {
+  it("counts everyone who rated the sample photo and saw a passed try-on, even if they left", () => {
     const r = tryonEffect([a("yes", "buy"), a(null, "buy"), a("no", null), a(null, null)]);
+    assert.equal(r.n, 2);
+    assert.equal(r.left, 1);
+    assert.equal(r.unchanged, 2);
+  });
+
+  it("leaves out shoppers whose try-on didn't pass the checks, and says how many", () => {
+    const r = tryonEffect([a("no", "buy"), a("no", "buy", false), a("maybe", null, false)]);
     assert.equal(r.n, 1);
+    assert.equal(r.movedUp, 1);
+    assert.equal(r.noValidTryon, 2);
+  });
+
+  it("counts leaving before answering again as no change, never as a move", () => {
+    const r = tryonEffect([a("yes", null), a("maybe", null), a("no", null)]);
+    assert.deepEqual(
+      { n: r.n, up: r.movedUp, down: r.movedDown, unchanged: r.unchanged, left: r.left, buyBefore: r.buyBefore, buyAfter: r.buyAfter },
+      { n: 3, up: 0, down: 0, unchanged: 3, left: 3, buyBefore: 1, buyAfter: 1 },
+    );
+    assert.match(r.summary, /3 didn’t change \(3 left before answering again\)/);
   });
 
   it("counts moves up (No/Maybe → Buy) and down (Yes → Maybe/No)", () => {
@@ -22,40 +46,46 @@ describe("tryonEffect", () => {
       a("maybe", "no"),
     ]);
     assert.deepEqual(
-      { n: r.n, buyBefore: r.buyBefore, buyAfter: r.buyAfter, up: r.movedUp, down: r.movedDown },
-      { n: 7, buyBefore: 3, buyAfter: 3, up: 2, down: 2 },
+      { n: r.n, buyBefore: r.buyBefore, buyAfter: r.buyAfter, up: r.movedUp, down: r.movedDown, unchanged: r.unchanged },
+      { n: 7, buyBefore: 3, buyAfter: 3, up: 2, down: 2, unchanged: 3 },
     );
   });
 
-  it("says when nobody has answered both", () => {
-    const r = tryonEffect([a("yes", null)]);
-    assert.equal(r.enough, false);
-    assert.equal(r.summary, "No shopper has answered both before and after the try-on yet.");
+  it("says when nobody is in the comparison yet", () => {
+    const r = tryonEffect([a("yes", null, false), a(null, "buy")]);
+    assert.equal(r.n, 0);
+    assert.equal(r.summary, "No shopper has rated the sample photo and then seen a try-on of themselves yet.");
+    assert.equal(r.depositsLine, "");
   });
 
-  it(`below ${MIN_EFFECT_ANSWERS} answers: raw counts, "too few", no percentages`, () => {
-    const r = tryonEffect([a("no", "buy"), a("maybe", "buy"), a("yes", "no"), a("no", "no")]);
+  it(`below ${MIN_EFFECT_ANSWERS}: raw counts, "too few", no percentages`, () => {
+    const r = tryonEffect([...times(4, a("no", "buy")), a("maybe", "buy"), a("yes", "no"), a("no", "no"), a("yes", null), a("no", null)]);
+    assert.equal(r.n, 9);
     assert.equal(r.enough, false);
     assert.equal(
       r.summary,
-      "Too few answers to judge yet: 4 shoppers answered both. Would buy: 1 from the sample photo, 2 after the try-on. 2 moved up, 1 moved down.",
+      "Too few to judge yet: 9 shoppers rated the sample photo, then saw themselves in it. 5 moved up to “I’d buy this”, 1 moved down, 3 didn’t change (2 left before answering again). Would buy: 2 from the sample photo, 6 after the try-on.",
     );
     assert.doesNotMatch(r.summary, /%/);
   });
 
-  it(`at ${MIN_EFFECT_ANSWERS} answers: the full sentence with percentages`, () => {
-    const r = tryonEffect([...times(3, a("no", "buy")), a("yes", "buy"), a("yes", "no")]);
+  it(`at ${MIN_EFFECT_ANSWERS}: percentages, with everyone who left in the denominator`, () => {
+    const r = tryonEffect([...times(3, a("no", "buy")), a("yes", "buy"), a("yes", "no"), ...times(3, a("no", "no")), ...times(2, a("maybe", null))]);
+    assert.equal(r.n, 10);
     assert.equal(r.enough, true);
     assert.equal(
       r.summary,
-      "After seeing themselves in it, 3 of 5 shoppers moved up to “I’d buy this”; 1 moved down. Would buy: 40% from the sample photo, 80% after the try-on.",
+      "Of 10 shoppers who rated the sample photo, then saw themselves in it: 3 moved up to “I’d buy this”, 1 moved down, 6 didn’t change (2 left before answering again). Would buy: 20% from the sample photo, 40% after the try-on.",
     );
   });
 
-  it("matches the spec's example", () => {
-    const r = tryonEffect([...times(7, a("maybe", "buy")), a("yes", "no"), ...times(10, a("no", "no"))]);
-    assert.match(r.summary, /^After seeing themselves in it, 7 of 18 shoppers moved up to “I’d buy this”; 1 moved down\./);
+  it("reports deposits apart, only among the shoppers in the comparison", () => {
+    const r = tryonEffect([a("no", "buy", true, true), a("yes", "buy", true, true), a("maybe", "maybe"), a("yes", "buy", false, true)]);
+    assert.equal(r.deposited, 2);
+    assert.equal(r.depositsLine, "Deposits, the stronger signal: 2 of these 3 paid one.");
   });
+
+  it("labels the effect as stated intent, not sales", () => assert.equal(EFFECT_LABEL, "Change in stated intent (self-reported), not sales."));
 });
 
 describe("productionWhatsappLink", () => {

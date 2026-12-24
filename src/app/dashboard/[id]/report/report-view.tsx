@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { formatNaira, formatNairaShort } from "@/lib/format";
-import { PRICE_RECHECK, cashGap, productionWhatsappLink, type DesignStats, type Report } from "@/lib/report";
+import { EFFECT_LABEL, PRICE_RECHECK, cashGap, productionWhatsappLink, type DesignStats, type Report } from "@/lib/report";
 import { MIN_TRYONS_FOR_STATS, verdictHeadline, type VerdictKind } from "@/lib/verdict";
 import type { Depositor } from "@/app/api/designs/[id]/deposits/route";
 import { Alert, Loader } from "@/components/pw/brand";
@@ -303,10 +303,17 @@ function DesignCard({
 
         <div className="flex flex-col gap-1 rounded-md bg-sunken p-3">
           <span className="flex flex-wrap items-center gap-2">
-            <span className="overline text-muted">Try-on effect</span>
+            <span className="overline text-muted">Sample vs. you</span>
             <SampleTag show={sample} />
           </span>
+          <p className="caption text-muted">{EFFECT_LABEL}</p>
           <p className="body-sm">{d.effect.summary}</p>
+          {d.effect.noValidTryon > 0 && (
+            <p className="caption text-muted">
+              Not counted: {d.effect.noValidTryon} who rated the sample photo but never saw a try-on that passed our checks.
+            </p>
+          )}
+          {d.effect.depositsLine && <p className="body-sm font-semibold">{d.effect.depositsLine}</p>}
         </div>
 
         <dl className="body-sm grid grid-cols-3 gap-2 sm:grid-cols-4">
