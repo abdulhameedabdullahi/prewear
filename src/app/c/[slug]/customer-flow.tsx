@@ -17,6 +17,7 @@ import { poseCheckPhoto, poseCheckResult, preloadPose } from "@/lib/client/pose"
 import { SUSPECT_MESSAGE } from "@/lib/tryon/messages";
 import { Alert, Loader } from "@/components/pw/brand";
 import { BottomSheet, FittingRoom, TryOnReveal, type RoomItem } from "@/components/pw/try-on";
+import { ShareLook } from "./share-look";
 import {
   CalendarIcon,
   CameraIcon,
@@ -910,13 +911,23 @@ function DesignCard({
           )}
         </>
       ) : ready ? (
-        <TryOnReveal
-          resultUrl={tryon.resultUrl!}
-          garmentUrl={design.garmentUrl}
-          fabricUrl={design.fabricUrl}
-          designTitle={design.title}
-          mock={tryon.mock}
-        />
+        <>
+          <TryOnReveal
+            resultUrl={tryon.resultUrl!}
+            garmentUrl={design.garmentUrl}
+            fabricUrl={design.fabricUrl}
+            designTitle={design.title}
+            mock={tryon.mock}
+          />
+          <ShareLook
+            slug={slug}
+            designId={design.id}
+            designTitle={design.title}
+            brand={brand}
+            imageUrl={tryon.resultUrl!}
+            recolouredTo={null}
+          />
+        </>
       ) : done && checking ? (
         <div className="pw-figure pw-figure--34 pw-weave flex items-center justify-center overflow-hidden rounded-lg">
           <p role="status" className="body-sm flex items-center gap-2 text-muted">

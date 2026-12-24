@@ -15,6 +15,10 @@ export type DesignStats = {
   tryonBlocked: boolean;
   /** Exposure: shoppers who saw this design (rated it before the try-on, or opened it after). */
   saw: number;
+  /** Shoppers who shared their own try-on of it from the phone's share sheet (counts only, never who). */
+  shared: number;
+  /** Shoppers who saved their own try-on of it to their phone. */
+  saved: number;
   priceNgn: number;
   minOrder: number;
   breakEven: number;

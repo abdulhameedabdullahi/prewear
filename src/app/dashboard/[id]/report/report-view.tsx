@@ -335,6 +335,11 @@ function DesignCard({
             Not enough data yet for the reaction statistics: {d.tryons} of {MIN_TRYONS_FOR_STATS} valid try-ons.
           </p>
         )}
+        <p className="body-sm flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span>Shared by shoppers: {d.shared}</span>
+          <span className="text-muted">Saved by shoppers: {d.saved}</span>
+          <SampleTag show={sample} />
+        </p>
         <dl className="body-sm grid grid-cols-2 gap-2">
           <div className="flex flex-col-reverse">
             <dt className="text-muted">pieces reserved (of {d.target})</dt>
