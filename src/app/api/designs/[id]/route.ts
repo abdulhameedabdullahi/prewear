@@ -5,7 +5,8 @@ import { adminClient, BUCKETS } from "@/lib/supabase/admin";
 import { parseDesignForm } from "@/lib/design-form";
 import { checkFile, checkGarmentPhoto } from "@/lib/tryon/checks";
 import { ownDesign } from "@/lib/design-actions";
-import { storeFabric } from "@/lib/fabric";
+import { storeColourDetails, storeFabric } from "@/lib/fabric";
+import { detailsFor } from "@/lib/colourways";
 
 /**
  * Edit a design while its campaign is still a draft (e.g. the v2 copy a CHANGE creates): its
@@ -52,6 +53,12 @@ export const PATCH = handle(async (req: Request, ctx: RouteContext<"/api/designs
     update.clothsy_image_id = null;
   }
 
+  // Each colourway's colour and optional real photo.
+  const previous = detailsFor((design.colourways as string[] | undefined) ?? [], design.colour_details);
+  const colours = await storeColourDetails(supabase, user.id, design.campaign_id, form, f.colourways, previous);
+  update.colour_details = colours.details;
+  update.patterned = form.get("patterned") === "on";
+
   // Optional fabric close-up: a new one replaces the old; "removeFabric" takes it away.
   const oldFabric = (design as { fabric_image_path?: string | null }).fabric_image_path ?? null;
   const fabricPath = await storeFabric(supabase, user.id, design.campaign_id, form.get("fabric"));
@@ -62,7 +69,7 @@ export const PATCH = handle(async (req: Request, ctx: RouteContext<"/api/designs
   if (error) throw error;
   // The replaced photos are no longer used by anything (a v2 copy has its own).
   const old = design.garment_image_path as string | null;
-  const unused = [update.garment_image_path && old, "fabric_image_path" in update && oldFabric].filter(
+  const unused = [update.garment_image_path && old, "fabric_image_path" in update && oldFabric, ...colours.unused].filter(
     (p): p is string => typeof p === "string",
   );
   if (unused.length) await adminClient().storage.from(BUCKETS.garments).remove(unused);

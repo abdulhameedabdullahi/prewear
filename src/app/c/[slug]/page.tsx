@@ -6,6 +6,7 @@ import { campaignBySlug, designsFor } from "@/lib/campaigns";
 import { HttpError } from "@/lib/http";
 import { CONSENT_TEXT_VERSION, consentPoints, deletionDate } from "@/lib/consent";
 import { depositFor, formatDate } from "@/lib/format";
+import { detailsFor } from "@/lib/colourways";
 import { CustomerFlow, type PublicDesign, type SampleModel } from "./customer-flow";
 
 export async function generateMetadata({ params }: PageProps<"/c/[slug]">): Promise<Metadata> {
@@ -44,6 +45,14 @@ async function Campaign({ params }: { params: PageProps<"/c/[slug]">["params"] }
       priceNgn: d.price_ngn,
       depositNgn: depositFor(d.price_ngn, campaign.deposit_pct),
       colourways: d.colourways,
+      swatches: await Promise.all(
+        detailsFor(d.colourways, d.colour_details).map(async (c) => ({
+          name: c.name,
+          hex: c.hex,
+          photoUrl: c.photo_path ? await signedUrl(BUCKETS.garments, c.photo_path) : null,
+        })),
+      ),
+      patterned: d.patterned,
       sizes: d.sizes,
       allowsCustom: d.allows_custom,
       garmentUrl: d.garment_image_path ? await signedUrl(BUCKETS.garments, d.garment_image_path) : null,

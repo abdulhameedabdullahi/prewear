@@ -107,6 +107,7 @@ export function TryOnReveal({
   designTitle,
   fabricUrl = null,
   mock = false,
+  colourPreview = null,
 }: {
   resultUrl: string;
   garmentUrl: string | null;
@@ -115,6 +116,8 @@ export function TryOnReveal({
   designTitle: string;
   /** From the mock provider (the garment image, not a try-on): always labelled as such. */
   mock?: boolean;
+  /** Set when resultUrl is a colour preview recoloured on the phone: the colourway's name. */
+  colourPreview?: string | null;
 }) {
   const [view, setView] = useState<"you" | "design">("you");
   const [loaded, setLoaded] = useState(false);
@@ -131,18 +134,29 @@ export function TryOnReveal({
             <>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
+                key={resultUrl}
                 src={resultUrl}
-                alt={`AI-generated preview of you in the ${designTitle}`}
-                className="absolute inset-0 size-full object-cover"
+                alt={
+                  colourPreview
+                    ? `Approximate colour preview: you in the ${designTitle} in ${colourPreview}`
+                    : `AI-generated preview of you in the ${designTitle}`
+                }
+                className={`absolute inset-0 size-full object-cover ${colourPreview !== null ? "motion-safe:animate-[pw-fade_180ms_ease-out]" : ""}`}
                 onLoad={() => setLoaded(true)}
                 ref={(el) => {
                   if (el?.complete) setLoaded(true);
                 }}
               />
-              <span className="pw-ai">
-                <i />
-                AI-generated preview
-              </span>
+              {colourPreview ? (
+                // A colour preview carries both labels in its own pixels (lib/client/segment.ts),
+                // so they stay on it however it is saved; not repeated on top.
+                <span className="sr-only">AI-generated preview. Colour preview (approximate).</span>
+              ) : (
+                <span className="pw-ai">
+                  <i />
+                  AI-generated preview
+                </span>
+              )}
               {mock && <span className="pw-badge pw-badge--warning absolute top-3 right-3">MOCK PREVIEW</span>}
             </>
           )}

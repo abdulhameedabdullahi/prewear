@@ -40,6 +40,8 @@ export type DesignStats = {
   committedNgn: number;
   topSize: string | null;
   topColour: string | null;
+  /** Buyers prefer another colour than the sample's (verdict.ts colourAdvice), or null. */
+  colourNote: string | null;
   customCount: number;
   score: number;
   effect: TryonEffect;

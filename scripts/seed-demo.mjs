@@ -82,7 +82,7 @@ async function removeCampaign(slug) {
     (ids) => db.from("tryons").select("result_path").in("photo_id", ids).not("result_path", "is", null),
   );
   const files = [];
-  for (const sub of ["", "/fabric"]) {
+  for (const sub of ["", "/fabric", "/colours"]) {
     const list = must(await db.storage.from("garments").list(`${old.designer_id}/${old.id}${sub}`, { limit: 1000 }));
     files.push(...list.filter((f) => f.id).map((f) => `${old.designer_id}/${old.id}${sub}/${f.name}`));
   }
@@ -117,7 +117,9 @@ const usualSizeFor = (i) => (i % 6 === 5 ? null : i % 4 === 3 ? USUAL_LETTERS[i 
 const LIVE = {
   "garments/wrap-dress.png": {
     // MAKE: 15 pieces from 13 people ≥ target 12. Cash gap: ₦135,000 of ₦429,000.
+    // Buyers' colour choices favour the sampled Emerald: no colour note.
     minOrder: 12, breakEven: 10, moneyNeeded: 429_000, depositors: 13, extraPieces: 2,
+    buyColours: ["Emerald", "Emerald", "Mustard", "Emerald", "Emerald", "Mustard", "Emerald", "Emerald", "Emerald", "Mustard"],
     answers: [
       ["yes", "buy", 6], ["maybe", "buy", 6], ["no", "buy", 3], [null, "buy", 1],
       ["maybe", "maybe", 5], ["yes", "maybe", 1], [null, "maybe", 2],
@@ -151,8 +153,10 @@ const LIVE = {
     ],
   },
   "garments/senator.png": {
-    // TARGET AT RISK (men's): 2 pieces of 8 after 10 days.
+    // CHANGE (men's): 8 would buy and 3 maybe against a target of 8, only 2 pieces reserved; and
+    // 6 of the 8 buyers chose Navy in the colour preview, though it was sampled in Forest green.
     minOrder: 8, breakEven: 6, moneyNeeded: null, depositors: 2, extraPieces: 0,
+    buyColours: ["Navy", "Navy", "Forest green", "Navy", "Navy", "Navy", "Forest green", "Navy"],
     answers: [
       ["yes", "buy", 3], ["maybe", "buy", 3], ["no", "buy", 1], [null, "buy", 1],
       ["maybe", "maybe", 3], ["no", "no", 6], ["yes", "no", 1],
@@ -223,6 +227,9 @@ async function seedCampaign({ slug, title, status, publishedDaysAgo, closesInDay
             audience: g.audience ?? "unisex",
             garment_image_path: p,
             colourways: g.colourways ?? [],
+            // The colour of each colourway, for the shopper's on-phone colour preview.
+            colour_details: (g.colourways ?? []).map((name) => ({ name, hex: g.colourHex?.[name] ?? null, photo_path: null })),
+            patterned: g.patterned ?? false,
             sizes: g.sizes ?? ["S", "M", "L", "XL", "XXL"],
             sample_size: g.sampleSize ?? null,
             allows_custom: g.allowsCustom ?? true,
@@ -295,7 +302,10 @@ async function seedCampaign({ slug, title, status, publishedDaysAgo, closesInDay
     // Deposits spread evenly over the time the campaign has been live, so the pace is honest.
     const buyers = rows.filter((r) => r.after === "buy").length;
     let k2 = 0;
+    let b = 0; // buyers so far, for buyColours
     for (const [k, r] of rows.entries()) {
+      // The colourway a buyer chose in the colour preview (null: they didn't use it).
+      const chose = r.after === "buy" ? (sc.buyColours?.[b++] ?? null) : null;
       const s = shoppers[(k + offset) % shoppers.length];
       const when = new Date(start + ((k + 1) / (rows.length + 1)) * span).toISOString();
       const photo = await samplePhoto(s, when);
@@ -317,6 +327,8 @@ async function seedCampaign({ slug, title, status, publishedDaysAgo, closesInDay
           before_choice: r.before,
           before_at: when,
           choice: r.after,
+          colour: chose,
+          colours_viewed: chose ? [...new Set([d.colourways[0], chose])] : [],
           updated_at: when,
         }),
       );

@@ -28,6 +28,10 @@ export type Design = {
   audience: "women" | "men" | "unisex";
   garment_image_path: string | null;
   colourways: string[];
+  /** Per colourway name: hex for the colour preview and an optional real photo (lib/colourways.ts). */
+  colour_details: unknown;
+  /** A multi-colour print: the colour preview says it is only a rough guide. */
+  patterned: boolean;
   sizes: string[];
   /** The size the physical sample was made in (one of sizes), for the size curve. */
   sample_size: string | null;

@@ -4,7 +4,7 @@ import { normaliseGarment, readUpload } from "@/lib/images";
 import { BUCKETS } from "@/lib/supabase/admin";
 import { parseDesignForm } from "@/lib/design-form";
 import { checkFile, checkGarmentPhoto } from "@/lib/tryon/checks";
-import { storeFabric } from "@/lib/fabric";
+import { storeColourDetails, storeFabric } from "@/lib/fabric";
 
 /** Multipart: garment image + fields. Uploads with the designer's own session (storage RLS). */
 export const POST = handle(async (req: Request, ctx: RouteContext<"/api/campaigns/[id]/designs">) => {
@@ -35,6 +35,7 @@ export const POST = handle(async (req: Request, ctx: RouteContext<"/api/campaign
   if (up.error) throw up.error;
 
   const fabricPath = await storeFabric(supabase, user.id, campaignId, form.get("fabric"));
+  const colours = await storeColourDetails(supabase, user.id, campaignId, form, f.colourways, []);
 
   const { data, error } = await supabase
     .from("designs")
@@ -47,6 +48,8 @@ export const POST = handle(async (req: Request, ctx: RouteContext<"/api/campaign
       audience: f.audience,
       garment_image_path: path,
       colourways: f.colourways,
+      colour_details: colours.details,
+      patterned: form.get("patterned") === "on",
       sizes: f.sizes,
       sample_size: f.sampleSize,
       allows_custom: f.allowsCustom,

@@ -3,7 +3,7 @@ import { adminClient } from "@/lib/supabase/admin";
 import type { Campaign, Design } from "@/lib/campaigns";
 import { outsideSampleNote, pieceMatrix, sizeCurve } from "@/lib/sizes";
 import { sizeGroupEffects, tryonEffect, type AfterChoice, type BeforeChoice, type DesignStats, type Report } from "@/lib/report";
-import { MIN_TRYONS_FOR_STATS, targetOf, verdictFor } from "@/lib/verdict";
+import { MIN_TRYONS_FOR_STATS, colourAdvice, targetOf, verdictFor } from "@/lib/verdict";
 
 const top = (values: (string | null)[]) => {
   const counts = new Map<string, number>();
@@ -27,7 +27,7 @@ export async function buildReport(campaignId: string): Promise<Report> {
 
   const [{ data: tryons }, { data: reactions }, { data: preorders }, { data: views }, { data: shares }, { data: sized }] = await Promise.all([
     db.from("tryons").select("design_id, photos!inner(shopper_id)").in("design_id", ids).eq("status", "done"),
-    db.from("reactions").select("shopper_id, design_id, choice, before_choice").in("design_id", ids),
+    db.from("reactions").select("shopper_id, design_id, choice, before_choice, colour").in("design_id", ids),
     // "paid" excludes refunded deposits, which move to "refunded".
     db
       .from("preorders")
@@ -41,7 +41,7 @@ export async function buildReport(campaignId: string): Promise<Report> {
   ]);
 
   type T = { design_id: string; photos: { shopper_id: string } };
-  type R = { shopper_id: string; design_id: string; choice: AfterChoice | null; before_choice: BeforeChoice | null };
+  type R = { shopper_id: string; design_id: string; choice: AfterChoice | null; before_choice: BeforeChoice | null; colour: string | null };
   type P = {
     shopper_id: string;
     design_id: string;
@@ -90,6 +90,11 @@ export async function buildReport(campaignId: string): Promise<Report> {
       committedNgn: ps.reduce((sum, p) => sum + p.amount_ngn, 0),
       topSize: top(ps.map((p) => p.size)),
       topColour: top(ps.map((p) => p.colour)),
+      // The colourway each buyer chose in the colour preview, against the sample's (the first listed).
+      colourNote: colourAdvice(
+        rs.filter((r) => r.choice === "buy").map((r) => r.colour),
+        d.colourways[0] ?? null,
+      ),
       customCount: ps.filter((p) => p.measurements).length,
       score: 0,
       effect: tryonEffect(

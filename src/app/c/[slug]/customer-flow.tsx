@@ -28,6 +28,7 @@ import { SUSPECT_MESSAGE } from "@/lib/tryon/messages";
 import { Alert, Loader } from "@/components/pw/brand";
 import { BottomSheet, FittingRoom, TryOnReveal, type RoomItem } from "@/components/pw/try-on";
 import { ShareLook } from "./share-look";
+import { ColourPreview, type ColourView, type Swatch } from "./colour-preview";
 import {
   CalendarIcon,
   CameraIcon,
@@ -52,6 +53,10 @@ export type PublicDesign = {
   priceNgn: number;
   depositNgn: number;
   colourways: string[];
+  /** Per colourway: its colour for the on-phone preview and an optional real photo. */
+  swatches: Swatch[];
+  /** A multi-colour print: the colour preview is only a rough guide. */
+  patterned: boolean;
   sizes: string[];
   allowsCustom: boolean;
   garmentUrl: string | null;
@@ -939,6 +944,10 @@ function DesignCard({
     }).catch(() => null);
   }, [slug, design.id]);
   const [colour, setColour] = useState(design.colourways[0] ?? "");
+  // The colour preview on screen (null: the try-on as made), and the colourway the shopper last
+  // picked, which their reaction records.
+  const [colourView, setColourView] = useState<ColourView | null>(null);
+  const [colourPicked, setColourPicked] = useState<string | null>(null);
   // Starts on the size the shopper said they wear, when this design comes in it.
   const [size, setSize] = useState(
     design.sizes.find((s) => s.toLowerCase() === usualSize?.toLowerCase()) ?? design.sizes[0] ?? "",
@@ -1000,14 +1009,29 @@ function DesignCard({
 
   // The variant is chosen in the sheet after "I'd buy this", so reactions carry no colour or size;
   // the deposit records the real choice.
-  async function react(c: Choice) {
+  async function react(c: Choice, picked = colourPicked) {
     setChoice(c);
     if (c === "buy") setSheetOpen(true);
     await api(`/api/c/${slug}/reactions`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ designId: design.id, choice: c }),
+      // The colourway they chose in the colour preview, if they used it.
+      body: JSON.stringify({ designId: design.id, choice: c, colour: picked ?? undefined }),
     });
+  }
+
+  function onColour(view: ColourView | null, picked: string) {
+    setColourView(view);
+    setColourPicked(picked);
+    setColour(picked);
+    // Already answered: keep the recorded colour in step with what they now prefer.
+    if (choice) {
+      api(`/api/c/${slug}/reactions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ designId: design.id, choice, colour: picked }),
+      }).catch(() => null);
+    }
   }
 
   async function deposit(e: React.FormEvent<HTMLFormElement>) {
@@ -1064,19 +1088,30 @@ function DesignCard({
       ) : ready ? (
         <>
           <TryOnReveal
-            resultUrl={tryon.resultUrl!}
+            resultUrl={colourView?.url ?? tryon.resultUrl!}
             garmentUrl={design.garmentUrl}
             fabricUrl={design.fabricUrl}
             designTitle={design.title}
             mock={tryon.mock}
+            colourPreview={colourView?.colour ?? null}
           />
+          <ColourPreview
+            slug={slug}
+            designId={design.id}
+            resultUrl={tryon.resultUrl!}
+            swatches={design.swatches}
+            patterned={design.patterned}
+            value={colourView}
+            onChange={onColour}
+          />
+          {/* A colour preview is shared with both labels: the card builder adds them. */}
           <ShareLook
             slug={slug}
             designId={design.id}
             designTitle={design.title}
             brand={brand}
-            imageUrl={tryon.resultUrl!}
-            recolouredTo={null}
+            imageUrl={colourView?.url ?? tryon.resultUrl!}
+            recolouredTo={colourView?.colour ?? null}
           />
         </>
       ) : done && checking ? (

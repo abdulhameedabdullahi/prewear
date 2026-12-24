@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Alert, Loader } from "@/components/pw/brand";
 import { ImageIcon } from "@/components/pw/icons";
 import { AUDIENCES, AUDIENCE_LABEL, type Audience } from "@/lib/audience";
+import { detailsFor } from "@/lib/colourways";
 
 const withCommas = (digits: string) => (digits ? Number(digits).toLocaleString("en-NG") : "");
 
@@ -16,6 +17,8 @@ export type EditableDesign = {
   price_ngn: number;
   audience?: Audience;
   colourways: string[];
+  colour_details?: unknown;
+  patterned?: boolean;
   sizes: string[];
   sample_size?: string | null;
   allows_custom: boolean;
@@ -44,6 +47,14 @@ export function AddDesignForm({
   const editing = Boolean(design);
   const [fileName, setFileName] = useState("");
   const [fabricName, setFabricName] = useState("");
+  // Colourway names as typed; each gets a colour (for shoppers' colour preview) and an optional photo.
+  const [colourText, setColourText] = useState(design ? design.colourways.join(", ") : "");
+  const colourNames = colourText
+    .split(",")
+    .map((c) => c.trim())
+    .filter(Boolean);
+  const saved = design ? detailsFor(design.colourways, design.colour_details) : [];
+  const [colourFiles, setColourFiles] = useState<Record<string, string>>({});
 
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -65,9 +76,11 @@ export function AddDesignForm({
       form.reset();
       setPrice("");
       setMoneyNeeded("");
+      setColourText("");
     }
     setFileName("");
     setFabricName("");
+    setColourFiles({});
     router.refresh();
   }
 
@@ -228,10 +241,60 @@ export function AddDesignForm({
             name="colourways"
             className="pw-input"
             placeholder="Emerald, Mustard, Indigo adire"
-            defaultValue={design?.colourways.join(", ")}
+            value={colourText}
+            onChange={(e) => setColourText(e.target.value)}
           />
-          <p className="pw-help">Separate with commas.</p>
+          <p className="pw-help">Separate with commas. Put the colour in your garment photo first.</p>
         </label>
+        {colourNames.length > 0 && (
+          <fieldset className="flex flex-col gap-3">
+            <legend className="pw-label mb-1">Colour of each colourway</legend>
+            <p className="pw-help -mt-1">
+              Shoppers can tap a colourway to see their own try-on recoloured on the spot (an approximate preview). Add a real
+              photo of the cloth in that colour if you have one: it shows beside the preview.
+            </p>
+            <ul className="flex flex-col gap-2">
+              {colourNames.map((name, i) => {
+                const before = saved.find((c) => c.name.toLowerCase() === name.toLowerCase());
+                return (
+                  <li key={name} className="flex flex-wrap items-center gap-3">
+                    <input
+                      type="color"
+                      name={`colourHex_${i}`}
+                      defaultValue={before?.hex ?? "#888888"}
+                      aria-label={`Colour of ${name}`}
+                      className="h-10 w-12 cursor-pointer rounded-sm border border-line bg-raised"
+                    />
+                    <span className="body min-w-24">{name}</span>
+                    <label className="pw-btn pw-btn--secondary cursor-pointer focus-within:outline-2 focus-within:outline-focus">
+                      {colourFiles[name] || (before?.photo_path ? "Replace photo" : "Real photo (optional)")}
+                      <input
+                        name={`colourPhoto_${i}`}
+                        type="file"
+                        accept="image/jpeg,image/png"
+                        className="sr-only"
+                        onChange={(e) => setColourFiles((prev) => ({ ...prev, [name]: e.target.files?.[0]?.name ?? "" }))}
+                      />
+                    </label>
+                    {before?.photo_path && (
+                      <label className="pw-check">
+                        <input name={`removeColourPhoto_${i}`} type="checkbox" value="1" />
+                        <span>Remove photo</span>
+                      </label>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+            <label className="pw-check">
+              <input name="patterned" type="checkbox" defaultChecked={design?.patterned} />
+              <span>Patterned fabric (a multi-colour print)</span>
+            </label>
+            <p className="pw-help -mt-1">
+              Shoppers are then told the colour preview is only a rough guide for a print, and to check the real fabric photo.
+            </p>
+          </fieldset>
+        )}
         <label className="pw-field">
           <span className="pw-label">Sizes</span>
           <input name="sizes" className="pw-input" defaultValue={design ? design.sizes.join(", ") : "S, M, L, XL, XXL"} />

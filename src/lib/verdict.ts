@@ -32,6 +32,12 @@ export const DROP_MAX_BUY_SHARE = 0.2;
  */
 export const PACE_MIN_DAYS = 2;
 
+/** The colour rule needs at least this many "I'd buy this" answers that name a colourway. */
+export const MIN_BUYERS_FOR_COLOUR = 5;
+
+/** ...and at least this share of them must prefer one colour other than the sampled one. */
+export const COLOUR_PREFERENCE_SHARE = 0.5;
+
 export type VerdictKind = "make" | "change" | "drop" | "at_risk" | "keep";
 
 export type Verdict = {
@@ -55,6 +61,8 @@ export type VerdictInput = {
   pieces: number;
   topSize: string | null;
   topColour: string | null;
+  /** From colourAdvice: buyers prefer a colour other than the sample's. Optional. */
+  colourNote?: string | null;
 };
 
 export type CampaignTiming = {
@@ -93,6 +101,8 @@ function targetText(d: VerdictInput) {
     : `your target of ${t} (minimum order ${d.minOrder}, break-even ${d.breakEven})`;
 }
 
+const colourTail = (d: VerdictInput) => (d.colourNote ? ` ${d.colourNote}` : "");
+
 function mostly(d: VerdictInput, lead: string) {
   const parts = [d.topSize, d.topColour && `in ${d.topColour}`].filter(Boolean).join(" ");
   return parts ? ` ${lead} ${parts}.` : "";
@@ -108,6 +118,23 @@ function interestReason(d: VerdictInput, target: number): string | null {
     return `${d.buy} would buy and ${d.maybe} maybe, enough for ${targetText(d)}, but only ${plural(d.pieces, "piece")} reserved. People want it but aren’t paying: try a lower price or another colour.`;
   }
   return null;
+}
+
+/**
+ * "9 of 14 who'd buy prefer Emerald, but you sampled it in Mustard. Consider making it in
+ * Emerald." From the colourway each shopper chose in their reaction (in the colour preview).
+ * null when too few named a colour, no colour has COLOUR_PREFERENCE_SHARE of them, or the
+ * favourite is the sampled colour.
+ */
+export function colourAdvice(buyerColours: (string | null)[], sampleColour: string | null): string | null {
+  const named = buyerColours.filter((c): c is string => !!c);
+  if (!sampleColour || named.length < MIN_BUYERS_FOR_COLOUR) return null;
+  const counts = new Map<string, number>();
+  for (const c of named) counts.set(c.toLowerCase(), (counts.get(c.toLowerCase()) ?? 0) + 1);
+  const [topKey, top] = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
+  if (topKey === sampleColour.toLowerCase() || top < COLOUR_PREFERENCE_SHARE * named.length) return null;
+  const name = named.find((c) => c.toLowerCase() === topKey)!;
+  return `${top} of ${named.length} who’d buy prefer ${name}, but you sampled it in ${sampleColour}. Consider making it in ${name}.`;
 }
 
 /** Projected pieces at close if deposits keep coming at the pace so far; null if too early to say. */
@@ -139,12 +166,17 @@ export function verdictFor(d: VerdictInput, campaign: CampaignTiming, now = new 
       );
     }
     const interest = d.tryons >= MIN_TRYONS_FOR_CHANGE ? interestReason(d, target) : null;
-    if (interest) return verdict("change", `Closed short of ${targetText(d)}. ${interest}${mostly(d, "Those who reserved chose mostly")}`);
+    if (interest) return verdict("change", `Closed short of ${targetText(d)}. ${interest}${mostly(d, "Those who reserved chose mostly")}${colourTail(d)}`);
+    if (d.colourNote && d.tryons >= MIN_TRYONS_FOR_CHANGE) return verdict("change", `Closed short of ${targetText(d)}. ${d.colourNote}`);
     return verdict("drop", `Closed without reaching ${targetText(d)}: ${plural(d.pieces, "piece")} reserved.`);
   }
 
   const interest = d.tryons >= MIN_TRYONS_FOR_CHANGE ? interestReason(d, target) : null;
-  if (interest) return verdict("change", `${interest}${mostly(d, "Those who reserved chose mostly")}`, true);
+  if (interest) return verdict("change", `${interest}${mostly(d, "Those who reserved chose mostly")}${colourTail(d)}`, true);
+  // Buyers want it in another colour than the one sampled: change the colour.
+  if (d.colourNote && d.tryons >= MIN_TRYONS_FOR_CHANGE) {
+    return verdict("change", `${plural(d.pieces, "piece")} reserved of ${targetText(d)}. ${d.colourNote}`, true);
+  }
 
   const projected = projectedPieces(d.pieces, campaign, now);
   if (projected !== null && projected < target) {

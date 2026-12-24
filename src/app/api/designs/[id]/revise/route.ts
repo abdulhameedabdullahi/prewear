@@ -1,3 +1,4 @@
+import { detailsFor } from "@/lib/colourways";
 import { designerFromRequest } from "@/lib/auth";
 import { handle, HttpError, json } from "@/lib/http";
 import { audit } from "@/lib/audit";
@@ -67,6 +68,16 @@ export const POST = handle(async (_req: Request, ctx: RouteContext<"/api/designs
     if (error) throw error;
   }
 
+  // Colourway photos are copied too, for the same reason.
+  const colourDetails = await Promise.all(
+    detailsFor((design.colourways as string[] | undefined) ?? [], design.colour_details).map(async (c) => {
+      if (!c.photo_path) return c;
+      const to = `${user.id}/${v2.id}/colours/${crypto.randomUUID()}.jpg`;
+      const { error } = await adminClient().storage.from(BUCKETS.garments).copy(c.photo_path, to);
+      return { ...c, photo_path: error ? null : to };
+    }),
+  );
+
   const { error } = await supabase.from("designs").insert({
     campaign_id: v2.id,
     position: count ?? 0,
@@ -76,6 +87,8 @@ export const POST = handle(async (_req: Request, ctx: RouteContext<"/api/designs
     audience: design.audience,
     garment_image_path: garmentPath,
     colourways: design.colourways,
+    colour_details: colourDetails,
+    patterned: design.patterned,
     sizes: design.sizes,
     sample_size: design.sample_size,
     allows_custom: design.allows_custom,

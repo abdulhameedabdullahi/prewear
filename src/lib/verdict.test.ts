@@ -4,7 +4,9 @@ import {
   DROP_MAX_BUY_SHARE,
   DROP_MAX_DEPOSIT_SHARE,
   DROP_MIN_TRYONS,
+  MIN_BUYERS_FOR_COLOUR,
   MIN_TRYONS_FOR_CHANGE,
+  colourAdvice,
   PACE_MIN_DAYS,
   projectedPieces,
   targetOf,
@@ -170,5 +172,63 @@ describe("verdictHeadline", () => {
     assert.equal(verdictHeadline([d("A", "keep")]), "Keep collecting: no design has a clear verdict yet.");
     assert.equal(verdictHeadline([d("A", "make", "producing")]), "Every design has a decision.");
     assert.equal(verdictHeadline([]), "No designs yet.");
+  });
+});
+
+describe("CHANGE: buyers prefer another colour than the sampled one", () => {
+  const buyers = (counts: Record<string, number>, unnamed = 0) => [
+    ...Object.entries(counts).flatMap(([c, n]) => Array.from({ length: n }, () => c)),
+    ...Array.from({ length: unnamed }, () => null),
+  ];
+
+  it("says which colour, with the numbers", () => {
+    assert.equal(
+      colourAdvice(buyers({ Emerald: 9, Mustard: 5 }), "Mustard"),
+      "9 of 14 who’d buy prefer Emerald, but you sampled it in Mustard. Consider making it in Emerald.",
+    );
+  });
+
+  it("counts only buyers who chose a colour, in any letter case", () => {
+    assert.equal(
+      colourAdvice(buyers({ emerald: 4, Mustard: 2 }, 10), "Mustard"),
+      "4 of 6 who’d buy prefer emerald, but you sampled it in Mustard. Consider making it in emerald.",
+    );
+  });
+
+  it("nothing when the favourite is the sampled colour", () => {
+    assert.equal(colourAdvice(buyers({ Mustard: 9, Emerald: 5 }), "mustard"), null);
+  });
+
+  it("nothing with too few colour answers or no clear favourite", () => {
+    assert.equal(colourAdvice(buyers({ Emerald: MIN_BUYERS_FOR_COLOUR - 1 }), "Mustard"), null);
+    assert.equal(colourAdvice(buyers({ Emerald: 4, Mustard: 3, Rust: 3 }), "Mustard"), null); // 4 of 10 < half
+    assert.equal(colourAdvice(buyers({ Emerald: 9 }), null), null);
+  });
+
+  const note = "9 of 14 who’d buy prefer Emerald, but you sampled it in Mustard. Consider making it in Emerald.";
+
+  it("turns a quiet open design into CHANGE (provisional), naming the colour", () => {
+    const r = v({ pieces: 4, colourNote: note });
+    assert.equal(r.kind, "change");
+    assert.equal(r.provisional, true);
+    assert.match(r.reason, /Consider making it in Emerald\.$/);
+  });
+
+  it("is added to an interest-based CHANGE", () => {
+    const r = v({ buy: 2, maybe: 9, pieces: 2, colourNote: note });
+    assert.equal(r.kind, "change");
+    assert.match(r.reason, /maybes against 2/);
+    assert.match(r.reason, /prefer Emerald/);
+  });
+
+  it("never outranks MAKE, and needs enough try-ons", () => {
+    assert.equal(v({ pieces: 20, colourNote: note }).kind, "make");
+    assert.notEqual(v({ pieces: 4, tryons: MIN_TRYONS_FOR_CHANGE - 1, colourNote: note }).kind, "change");
+  });
+
+  it("after close: CHANGE instead of a plain drop, but a clear DROP stays a drop", () => {
+    assert.equal(v({ pieces: 8, buy: 6, maybe: 1, colourNote: note }, closed).kind, "change");
+    const clear = v({ pieces: 1, tryons: DROP_MIN_TRYONS, buy: 1, maybe: 0, colourNote: note }, closed);
+    assert.equal(clear.kind, "drop");
   });
 });

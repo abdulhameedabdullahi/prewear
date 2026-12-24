@@ -26,7 +26,12 @@
         "18",
         "20"
       ],
-      "sampleSize": "10"
+      "sampleSize": "10",
+      "colourHex": {
+        "Emerald": "#1f7a4d",
+        "Mustard": "#d9a21b"
+      },
+      "patterned": true
     },
     {
       "image": "garments/kaftan.jpg",
@@ -48,7 +53,12 @@
         "18",
         "20"
       ],
-      "sampleSize": "10"
+      "sampleSize": "10",
+      "colourHex": {
+        "Indigo": "#2a3f7a",
+        "Rust": "#b5532a"
+      },
+      "patterned": true
     },
     {
       "image": "garments/buba-iro.jpg",
@@ -73,7 +83,12 @@
         "18",
         "20"
       ],
-      "sampleSize": "10"
+      "sampleSize": "10",
+      "colourHex": {
+        "Gold": "#c9a13b",
+        "Wine": "#6e1f2e"
+      },
+      "patterned": true
     },
     {
       "image": "garments/agbada.jpg",
@@ -94,7 +109,12 @@
         "XL",
         "XXL"
       ],
-      "sampleSize": "M"
+      "sampleSize": "M",
+      "colourHex": {
+        "Ivory": "#efe6d2",
+        "Champagne": "#d9c39a"
+      },
+      "patterned": false
     },
     {
       "image": "garments/senator.jpg",
@@ -115,7 +135,12 @@
         "XL",
         "XXL"
       ],
-      "sampleSize": "M"
+      "sampleSize": "M",
+      "colourHex": {
+        "Forest green": "#1f4d2e",
+        "Navy": "#1f2a4d"
+      },
+      "patterned": false
     },
     {
       "image": "garments/adire-set.jpg",
@@ -136,7 +161,12 @@
         "XL",
         "XXL"
       ],
-      "sampleSize": "M"
+      "sampleSize": "M",
+      "colourHex": {
+        "Indigo": "#2a3f7a",
+        "Rust": "#b5532a"
+      },
+      "patterned": true
     }
   ],
   "models": [
