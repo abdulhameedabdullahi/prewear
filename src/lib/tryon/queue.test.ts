@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { CLOTHSY_STARTS_PER_MINUTE, MAX_START_ATTEMPTS, queueEtaSeconds, retryDelayMs } from "./queue.ts";
+import { CLOTHSY_STARTS_PER_MINUTE, MAX_START_ATTEMPTS, MOCK_TRYON_MS, mockReady, queueEtaSeconds, retryDelayMs } from "./queue.ts";
 import { codeOf, planFor } from "./errors.ts";
 import { latencySummary, percentile, stepDurations } from "./latency.ts";
 
@@ -80,5 +80,13 @@ describe("latency", () => {
   it("summarises p50/p90 per step", () => {
     const s = latencySummary([{ submitted: 0, uploaded: 100 }, { submitted: 0, uploaded: 300 }]);
     assert.deepEqual(s.find((x) => x.label === "Photo upload"), { label: "Photo upload", n: 2, p50: 100, p90: 300 });
+  });
+});
+
+describe("mockReady", () => {
+  it("pending until the mock's delay has passed, from the row's start time alone", () => {
+    assert.equal(mockReady(NOW, NOW), false);
+    assert.equal(mockReady(NOW, NOW + MOCK_TRYON_MS - 1), false);
+    assert.equal(mockReady(NOW, NOW + MOCK_TRYON_MS), true);
   });
 });

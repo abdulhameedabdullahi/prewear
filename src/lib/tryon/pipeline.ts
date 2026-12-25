@@ -2,7 +2,7 @@ import "server-only";
 import { tryonTitle, type Audience } from "@/lib/audience";
 import { after } from "next/server";
 import { adminClient, BUCKETS } from "@/lib/supabase/admin";
-import { logTryon, provider, providerNamed, type ImageFile, type TryOnProvider } from "@/lib/tryon/provider";
+import { logTryon, provider, providerNamed, type ImageFile, type ProviderStatus, type TryOnProvider } from "@/lib/tryon/provider";
 import { assertCanSpend } from "@/lib/tryon/credit-guard";
 import { toWatermarkedWebp } from "@/lib/images";
 import { HttpError } from "@/lib/http";
@@ -18,6 +18,7 @@ import {
   START_WINDOW_MS,
   STALE_CLAIM_SECONDS,
   queueEtaSeconds,
+  mockReady,
   retryDelayMs,
 } from "@/lib/tryon/queue";
 import { codeOf, GARMENT_REJECTED_MESSAGE, planFor, TRY_AGAIN_SHORTLY } from "@/lib/tryon/errors";
@@ -464,6 +465,26 @@ async function referenceImages(row: TryOnRow): Promise<{ garment?: Buffer; perso
   return { person, garment, personPose: photo?.pose ?? null };
 }
 
+/**
+ * The mock's answer, worked out from the row: pending until MOCK_TRYON_MS after it was started,
+ * then the design's garment image as the "result". The mock's own jobs live in server memory,
+ * which doesn't survive on Vercel (the poll often reaches another server instance than the
+ * start, which knows nothing of the job), so they are never relied on.
+ */
+async function mockRetrieve(row: TryOnRow): Promise<ProviderStatus> {
+  const startedAt = row.timings?.accepted ?? row.timings?.requested ?? new Date(row.created_at).getTime();
+  if (!mockReady(startedAt, Date.now())) return { status: "pending", resultUrl: null };
+  const { data: design } = await adminClient()
+    .from("designs")
+    .select("garment_image_path, back_image_path")
+    .eq("id", row.design_id)
+    .maybeSingle<{ garment_image_path: string | null; back_image_path: string | null }>();
+  const path = row.side === "back" ? design?.back_image_path : design?.garment_image_path;
+  if (!path) return { status: "failed", resultUrl: null, message: "Mock try-on: the design has no garment image" };
+  const garment = await downloadImage(BUCKETS.garments, path);
+  return { status: "success", resultUrl: `data:${garment.contentType};base64,${garment.bytes.toString("base64")}` };
+}
+
 /** Poll once. Moves the queue, and only talks to the provider while the row is pending there. */
 export async function refreshTryon(id: string) {
   const db = adminClient();
@@ -475,7 +496,7 @@ export async function refreshTryon(id: string) {
   const p = providerNamed(row.clothsy_id.startsWith("mock_") ? "mock" : "clothsy");
   const polledAt = Date.now();
   if (!row.timings?.first_poll) await markStages(id, { first_poll: polledAt });
-  const remote = await p.retrieve(row.clothsy_id);
+  const remote = p.name === "mock" ? await mockRetrieve(row) : await p.retrieve(row.clothsy_id);
   if (remote.status === "pending") return row;
   await markStages(id, { ready: polledAt });
 

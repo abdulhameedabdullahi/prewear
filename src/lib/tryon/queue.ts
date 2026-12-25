@@ -16,6 +16,15 @@ export const STALE_CLAIM_SECONDS = 120;
 /** Starts that fail on Clothsy's side (UNAVAILABLE, INTERNAL_ERROR, START_FAILED) are retried, same key, up to this many attempts. */
 export const MAX_START_ATTEMPTS = 3;
 
+/** The mock try-on "finishes" this long after it was started. */
+export const MOCK_TRYON_MS = 5_000;
+
+/**
+ * Is a mock try-on ready? Decided from its own row (when it was started), never from server
+ * memory: on Vercel a poll often lands on another server instance than the start.
+ */
+export const mockReady = (startedAt: number, now: number) => now - startedAt >= MOCK_TRYON_MS;
+
 /** Wait before retrying a failed start: attempt 1 → 2 s, 2 → 4 s. */
 export const retryDelayMs = (attempt: number) => 1000 * 2 ** attempt;
 

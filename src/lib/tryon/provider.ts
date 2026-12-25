@@ -87,6 +87,8 @@ class ClothsyProvider implements TryOnProvider {
  * Same interface as Clothsy, no credits spent (PRD build plan: build against a mock until the key arrives).
  * Finishes ~5 s after creation and returns the garment image as the "result": every mock result
  * is labelled MOCK PREVIEW in the UI, and the mock is refused in production outside the demo.
+ * Polling doesn't use `retrieve` here: its jobs live in this server's memory, which another
+ * serverless instance doesn't have, so the pipeline decides from the row (mockRetrieve).
  */
 class MockProvider implements TryOnProvider {
   readonly name = "mock" as const;

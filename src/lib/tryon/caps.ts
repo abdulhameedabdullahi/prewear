@@ -7,8 +7,12 @@
 
 /** Try-ons of one design by one shopper: a second photo is fine, a tenth isn't. */
 export const PER_SHOPPER_PER_DESIGN = 2;
-/** Try-ons by one shopper across a campaign. (A shopper session belongs to one campaign.) */
-export const PER_SHOPPER_PER_CAMPAIGN = 5;
+/**
+ * Try-ons by one shopper across a campaign. (A shopper session belongs to one campaign.) One tap
+ * tries on every design shown, so keep this at least the number of designs in a campaign (the
+ * demo has 10), or the designs past it are refused on the first tap.
+ */
+export const PER_SHOPPER_PER_CAMPAIGN = 10;
 /**
  * Try-ons from one IP address in any hour, whoever the shopper. Stops one phone clearing its
  * cookies to start over. Shared Wi-Fi (an event venue, an office) shares this limit too: raise

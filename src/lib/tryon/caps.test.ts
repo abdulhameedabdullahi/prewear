@@ -85,11 +85,11 @@ describe("back views count towards the caps like any try-on", () => {
   });
 
   it("with every front tried on, the campaign cap leaves no back view", () => {
-    const fronts = ["a", "b", "c", "d", "e"].map((d) => front(d));
-    assert.equal(fronts.length, PER_SHOPPER_PER_CAMPAIGN);
-    assert.equal(refusal(fronts, "a"), "SHOPPER_CAP"); // the back of "a" can't start
-    assert.equal(refusal(fronts.slice(0, 4), "a"), null);
-    assert.equal(refusal([...fronts.slice(0, 4), back("a")], "b"), "SHOPPER_CAP");
+    const fronts = Array.from({ length: PER_SHOPPER_PER_CAMPAIGN }, (_, i) => front(`d${i}`));
+    const fewer = fronts.slice(0, -1);
+    assert.equal(refusal(fronts, "d0"), "SHOPPER_CAP"); // the back of "d0" can't start
+    assert.equal(refusal(fewer, "d0"), null);
+    assert.equal(refusal([...fewer, back("d0")], "d1"), "SHOPPER_CAP");
   });
 
   it("a failed or flagged back view doesn't count against the shopper", () => {
