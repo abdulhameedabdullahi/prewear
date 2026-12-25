@@ -215,48 +215,50 @@ export function CustomerFlow(allProps: Props) {
           ),
         }));
       }
-      if (body.hasPhoto) startTryons();
+      if (body.frontTryons?.length) {
+        setTryons((prev) => ({
+          ...prev,
+          ...Object.fromEntries(
+            (body.frontTryons as { designId: string; tryonId: string; status: TryOnState["status"] }[]).map((t) => [
+              t.designId,
+              { tryonId: t.tryonId, status: t.status },
+            ]),
+          ),
+        }));
+      }
+      if (body.hasPhoto) setStep("gallery");
       else if (body.consented) setStep(body.beforeDone ? "photo" : "before");
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.slug]);
 
-  // The filter is read at call time (not from this render), so a resume after reload uses it too.
-  async function startTryons(filter: AudienceFilter = readAudience(props.slug)) {
-    setStep("gallery");
-    const designIds = shown(filter).map((d) => d.id);
-    // One id per click: the server derives each design's Idempotency-Key from it. Designs already
-    // tried on come straight back from the cache, so a filter change only starts the new ones.
+  // One design at a time: the shopper chooses a design and asks for it, so Clothsy gets one
+  // start, one garment and one result to poll, and all the attention goes to that one image.
+  async function tryOn(designId: string) {
+    setTryons((prev) => ({ ...prev, [designId]: { tryonId: null, status: "queued" } }));
+    // One id per tap: the server derives the Idempotency-Key from it. A design already tried on
+    // comes straight back from the cache; a failed one is tried again.
     const { ok, body } = await api(`/api/c/${props.slug}/tryons`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ clickId: crypto.randomUUID(), designIds }),
+      body: JSON.stringify({ clickId: crypto.randomUUID(), designIds: [designId] }),
     });
-    if (!ok) {
-      setTryons((prev) => ({
-        ...prev,
-        ...Object.fromEntries(designIds.map((id) => [id, { tryonId: null, status: "failed" as const, error: body.error }])),
-      }));
+    const t = ok
+      ? (body.tryons as { designId: string; tryonId: string | null; status: TryOnState["status"]; error?: string; code?: string }[])[0]
+      : undefined;
+    if (!t) {
+      setTryons((prev) => ({ ...prev, [designId]: { tryonId: null, status: "failed", error: body.error } }));
       return;
     }
-    // While they wait for a new try-on, fetch the colour preview's model, if any design offers it.
-    // Not for a returning shopper whose try-ons are all made: they load it on a colour tap.
-    const waiting = (body.tryons as { status: TryOnState["status"] }[]).some((t) => t.status !== "done" && t.status !== "failed");
-    if (waiting && shown(filter).some((d) => d.swatches.filter((c) => c.hex).length >= 2)) preloadColourModel();
-    setTryons((prev) => ({
-      ...prev,
-      ...Object.fromEntries(
-        (body.tryons as { designId: string; tryonId: string | null; status: TryOnState["status"]; error?: string; code?: string }[]).map(
-          (t) => [t.designId, { tryonId: t.tryonId, status: t.status, error: t.error, errorCode: t.code }],
-        ),
-      ),
-    }));
+    // While they wait, fetch the colour preview's model if this design offers it.
+    const waiting = t.status !== "done" && t.status !== "failed";
+    const colours = props.designs.find((d) => d.id === designId)?.swatches.filter((c) => c.hex).length ?? 0;
+    if (waiting && colours >= 2) preloadColourModel();
+    setTryons((prev) => ({ ...prev, [designId]: { tryonId: t.tryonId, status: t.status, error: t.error, errorCode: t.code } }));
   }
 
   function changeAudience(filter: AudienceFilter) {
     writeAudience(props.slug, filter);
-    // In the fitting room, designs the new filter adds are tried on now.
-    if (step === "gallery") startTryons(filter);
   }
 
   if (props.status === "closed") {
@@ -335,12 +337,13 @@ export function CustomerFlow(allProps: Props) {
           }}
         />
       )}
-      {step === "photo" && <PhotoStep {...props} onDone={() => startTryons()} />}
+      {step === "photo" && <PhotoStep {...props} onDone={() => setStep("gallery")} />}
       {step === "gallery" && (
         <Gallery
           {...props}
           tryons={tryons}
           setTryons={setTryons}
+          onTryOn={tryOn}
           usualSize={usualSize}
           hasBackPhoto={hasBackPhoto}
           onBackPhoto={() => setHasBackPhoto(true)}
@@ -775,12 +778,14 @@ function Gallery({
   depositPct,
   consent,
   onReplacePhoto,
+  onTryOn,
   usualSize,
   hasBackPhoto,
   onBackPhoto,
 }: Props & {
   tryons: Record<string, TryOnState>;
   setTryons: React.Dispatch<React.SetStateAction<Record<string, TryOnState>>>;
+  onTryOn: (designId: string) => void;
   onReplacePhoto: () => void;
   usualSize: string | null;
   hasBackPhoto: boolean;
@@ -823,7 +828,8 @@ function Gallery({
     };
   }, [tryons, setTryons]);
 
-  const roomItems: RoomItem[] = designs.map((d) => ({
+  // Only designs the shopper asked for: the others haven't been tried on.
+  const roomItems: RoomItem[] = designs.filter((d) => tryons[d.id]).map((d) => ({
     id: d.id,
     title: d.title,
     state:
@@ -836,11 +842,13 @@ function Gallery({
             : "now",
   }));
   const ready = roomItems.filter((r) => r.state === "ready").length;
+  // A front try-on on its way: others wait for it, one image at a time.
+  const busy = designs.some((d) => ["queued", "pending"].includes(tryons[d.id]?.status ?? ""));
 
   return (
     <section className="flex flex-col gap-4">
       <p className="sr-only" role="status" aria-live="polite">
-        {ready} of {designs.length} looks ready
+        {ready} {ready === 1 ? "look" : "looks"} ready
       </p>
       {design && (
         <DesignCard
@@ -850,6 +858,8 @@ function Gallery({
           depositPct={depositPct}
           design={design}
           tryon={tryons[design.id]}
+          onTryOn={() => onTryOn(design.id)}
+          busy={busy}
           backTryon={tryons[`${design.id}:back`]}
           onBackStarted={(t) => setTryons((prev) => ({ ...prev, [`${design.id}:back`]: t }))}
           hasBackPhoto={hasBackPhoto}
@@ -929,6 +939,20 @@ function ReplacePhoto({ slug, onReplaced }: { slug: string; onReplaced: () => vo
   );
 }
 
+/** Starts a try-on of this one design. Waits while another design's try-on is on its way. */
+function TryOnButton({ label, busy, onTryOn }: { label: string; busy: boolean; onTryOn: () => void }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <button className="pw-btn pw-btn--primary pw-btn--block" onClick={onTryOn} disabled={busy}>
+        {label}
+      </button>
+      <p className="body-sm text-center text-muted">
+        {busy ? "Your other look is still being made. You can try this one when it’s ready." : "Uses 1 try-on. One design at a time."}
+      </p>
+    </div>
+  );
+}
+
 type Choice = "buy" | "maybe" | "no";
 const reactionLabel: Record<Choice, string> = { buy: "I’d buy this", maybe: "Maybe", no: "Not for me" };
 
@@ -965,7 +989,12 @@ function DesignCard({
   hasBackPhoto,
   onBackPhoto,
   consent,
+  onTryOn,
+  busy,
 }: {
+  onTryOn: () => void;
+  /** Another design's try-on is on its way: this one waits. */
+  busy: boolean;
   backTryon: TryOnState | undefined;
   onBackStarted: (t: TryOnState) => void;
   hasBackPhoto: boolean;
@@ -1206,6 +1235,18 @@ function DesignCard({
               <img src={design.garmentUrl} alt={`${design.title}, the designer’s photo`} className="absolute inset-0 size-full object-cover" />
             </div>
           )}
+          <TryOnButton label="Try again" busy={busy} onTryOn={onTryOn} />
+        </>
+      ) : !tryon ? (
+        <>
+          {design.garmentUrl && (
+            <div className="pw-figure pw-weave overflow-hidden rounded-lg">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={design.garmentUrl} alt={`${design.title}, the designer’s photo`} className="absolute inset-0 size-full object-cover" />
+              <span className="pw-badge pw-badge--neutral absolute top-2 left-2">{CONCEPT_DESIGN_LABEL}</span>
+            </div>
+          )}
+          <TryOnButton label="Try this on me" busy={busy} onTryOn={onTryOn} />
         </>
       ) : (
         <>

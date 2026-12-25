@@ -18,18 +18,21 @@ export const GET = handle(async (_req: Request, ctx: RouteContext<"/api/c/[slug]
   );
   if (!shopperId)
     return json(
-      { consented: false, hasPhoto: false, hasBackPhoto: false, backTryons: [], beforeDone: false, reactions: [], preorders: [], credits, judge: false, usualSize: null },
+      { consented: false, hasPhoto: false, hasBackPhoto: false, frontTryons: [], backTryons: [], beforeDone: false, reactions: [], preorders: [], credits, judge: false, usualSize: null },
       noStore,
     );
 
   const db = adminClient();
-  const [{ count: photos }, { data: reactions }, { data: preorders }, { count: before }, { data: me }, { data: backs }] = await Promise.all([
+  const [{ data: fronts }, { data: reactions }, { data: preorders }, { count: before }, { data: me }, { data: backs }] = await Promise.all([
+    // Try-ons made from their front photo: shown again after a reload. None is started here: the
+    // shopper starts each one by choosing a design.
     db
       .from("photos")
-      .select("id", { count: "exact", head: true })
+      .select("id, tryons(id, design_id, status, created_at)")
       .eq("shopper_id", shopperId)
       .eq("side", "front")
-      .is("deleted_at", null),
+      .is("deleted_at", null)
+      .order("created_at", { ascending: false }),
     // Only after-try-on reactions: the "before" answer is never shown to the shopper again.
     db.from("reactions").select("design_id, choice, colour, size").eq("shopper_id", shopperId).not("choice", "is", null),
     db.from("preorders").select("design_id, amount_ngn, status, paystack_reference").eq("shopper_id", shopperId),
@@ -48,17 +51,23 @@ export const GET = handle(async (_req: Request, ctx: RouteContext<"/api/c/[slug]
       .is("deleted_at", null)
       .order("created_at", { ascending: false }),
   ]);
-  type BackPhoto = { id: string; tryons: { id: string; design_id: string; status: string; created_at: string }[] };
-  const backTryons = new Map<string, { designId: string; tryonId: string; status: string }>();
-  for (const p of (backs ?? []) as BackPhoto[])
-    for (const t of [...p.tryons].sort((a, b) => b.created_at.localeCompare(a.created_at)))
-      if (!backTryons.has(t.design_id)) backTryons.set(t.design_id, { designId: t.design_id, tryonId: t.id, status: t.status });
+  type PhotoTryons = { id: string; tryons: { id: string; design_id: string; status: string; created_at: string }[] };
+  /** The newest try-on per design, across photos given newest first. */
+  const latestPerDesign = (photos: PhotoTryons[]) => {
+    const out = new Map<string, { designId: string; tryonId: string; status: string }>();
+    for (const p of photos)
+      for (const t of [...p.tryons].sort((a, b) => b.created_at.localeCompare(a.created_at)))
+        if (!out.has(t.design_id)) out.set(t.design_id, { designId: t.design_id, tryonId: t.id, status: t.status });
+    return [...out.values()];
+  };
   return json(
     {
       consented: true,
-      hasPhoto: (photos ?? 0) > 0,
+      hasPhoto: (fronts ?? []).length > 0,
       hasBackPhoto: (backs ?? []).length > 0,
-      backTryons: [...backTryons.values()],
+      // Only the current front photo's try-ons: an older photo's results aren't this photo's.
+      frontTryons: latestPerDesign(((fronts ?? []) as PhotoTryons[]).slice(0, 1)),
+      backTryons: latestPerDesign((backs ?? []) as PhotoTryons[]),
       beforeDone: (before ?? 0) > 0,
       reactions: reactions ?? [],
       preorders: preorders ?? [],
