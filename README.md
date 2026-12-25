@@ -6,12 +6,45 @@ PreWear lets Nigerian fashion designers find out which designs customers will pa
 
 Built for **HackTheFashion Global'26** (Try-On Commerce track).
 
+**Live:** [prewear.vercel.app](https://prewear.vercel.app) · **Demo campaign:** [prewear.vercel.app/c/demo](https://prewear.vercel.app/c/demo)
+
+![PreWear landing page: "Your customers PreWear it. You only make what sells."](docs/screenshots/landing.png)
+
+## Screenshots
+
+| What the shopper sees | What the designer sees |
+| --- | --- |
+| ![The campaign page: every unreleased design as a "Concept design" card, with "See them on you"](docs/screenshots/shopper-designs.png) | ![The designer's campaign editor: a design card with sizes, price and target pieces](docs/screenshots/designer-designs.png) |
+
+| How it works | Questions |
+| --- | --- |
+| ![How it works: share your new designs, customers see them on themselves, make what sells](docs/screenshots/how-it-works.png) | ![Questions: where the deposit goes, test-mode payments, preview not a fit guarantee](docs/screenshots/questions.png) |
+
 ## The flow
 
 ```
 Designer: sign in → create campaign → add 2–5 designs → share on WhatsApp → live dashboard → close & produce
 Customer: open link → consent (18+) → one photo → see yourself in every design → react → Paystack deposit → receipt
 ```
+
+## Features
+
+**For shoppers**
+
+- **See it on yourself.** One photo, then a real Clothsy AI try-on of every design in the campaign, each labelled "AI-generated preview".
+- **Sample vs. you.** Shoppers answer once from the designer's sample photo, then again after the try-on, so the designer sees what the try-on changed.
+- **Colours.** Every colour a design is offered in shows as a named swatch, plus "Suggest a colour" (a hue wheel and lightness slider). Any colour previews instantly on the shopper's own try-on, on the phone, with no credits. They can mark "This is the colour I'd buy".
+- **Back view.** On designs with a back photo, "See the back (uses 1 try-on)" makes a real try-on from a photo of the shopper's back. Front and back sit on one card the shopper can flip.
+- **Sizes.** "What size do you usually wear?" (optional, never guessed from the photo) and "will it suit my size?".
+- **Refundable deposits** in naira through Paystack (test mode), with a receipt.
+
+**For designers**
+
+- **Campaign editor.** 2–5 designs per campaign, each with sizes, price, target pieces, colours from a 12-colour palette or their own, an optional real fabric photo per colour and an optional back photo.
+- **One clear verdict per design:** MAKE, CHANGE, DROP, TARGET AT RISK or KEEP COLLECTING, from the designer's own minimum order and break-even, with the reason in one sentence.
+- **Colours customers want.** Suggested colours are grouped under the nearest of 32 named fabric colours (ΔE2000), and colours not offered yet are marked, e.g. "Wine (not offered yet): 7 shoppers". Enough demand turns into a CHANGE: "Consider adding wine."
+- **Size curve** against the sample size, and a **production sheet** with pieces by size and colour (printable, or CSV).
+- **Act on the verdict.** MAKE marks a design in production and lists depositors to message; CHANGE copies it into a v2 draft campaign to test again; DROP cancels it and refunds deposits.
 
 ## Stack
 
@@ -58,15 +91,24 @@ scripts/seed-demo.mjs            seeds the /c/demo campaign
 | --- | --- | --- |
 | `POST /api/campaigns` | Designer | Create campaign |
 | `PATCH /api/campaigns/:id` | Designer | Edit, publish, close |
-| `POST /api/campaigns/:id/designs` | Designer | Add design and garment image |
+| `POST /api/campaigns/:id/designs` | Designer | Add design, garment image and optional back photo |
 | `GET /api/campaigns/:id/report` | Designer | Dashboard data and recommendation |
 | `GET /api/campaigns/:id/export.csv` | Designer | Production sheet |
-| `POST /api/designs/:id/cancel` | Designer | Cancel design, refund deposits |
+| `POST /api/designs/:id/cancel` | Designer | Cancel design, refund deposits (DROP) |
+| `POST /api/designs/:id/produce` | Designer | Mark the design "In production" (MAKE) |
+| `POST /api/designs/:id/revise` | Designer | Copy the design into a v2 draft campaign (CHANGE) |
+| `GET /api/designs/:id/deposits` | Designer | Depositors on one design |
 | `POST /api/c/:slug/consent` | Customer | Record consent, start anonymous session |
-| `POST /api/c/:slug/photo` | Customer | Upload photo, quality check (`PUT`: demo sample, `DELETE`: delete my photo) |
-| `POST /api/c/:slug/tryons` | Customer | Start try-ons for all designs (cache and guard first) |
+| `GET /api/c/:slug/me` | Customer | Where the shopper is in the flow, to resume after a reload |
+| `POST /api/c/:slug/before` | Customer | Answer to a design's sample photo, before the try-on |
+| `POST /api/c/:slug/photo` | Customer | Upload a front or back photo, quality check (`PUT`: demo sample, `DELETE`: delete my photo) |
+| `POST /api/c/:slug/tryons` | Customer | Start try-ons for all designs, or one back view (cache and guard first) |
 | `GET /api/tryons/:id` | Customer | Status and signed result URL |
 | `POST /api/c/:slug/reactions` | Customer | Save reaction, colour, size or measurements |
+| `POST /api/c/:slug/colours` | Customer | Colours previewed, and the colour they'd buy (offered or suggested) |
+| `POST /api/c/:slug/size` | Customer | The size they usually wear (optional) |
+| `POST /api/c/:slug/views` · `/shares` | Customer | Designs seen, try-ons saved or shared (counts only) |
+| `POST /api/c/:slug/judge` | Customer | Judge mode: lift the per-shopper caps for this session (`JUDGE_CODE`) |
 | `POST /api/c/:slug/preorders` | Customer | Initialise Paystack deposit |
 | `POST /api/webhooks/paystack` | Paystack | Verify signature, mark paid / refunded |
 | `GET /api/cron/cleanup` | Vercel Cron | Delete expired photos, close campaigns |
@@ -92,13 +134,13 @@ npm run dev
 
 ### Demo campaign
 
-Put three consenting adult model photos and the garment images in `scripts/demo-assets/` (git-ignored), copy `manifest.example.json` to `manifest.json`, then:
+Put the garment images (and, optionally, consenting adult model photos) in `scripts/demo-assets/` (git-ignored), copy `manifest.example.json` to `manifest.json`, then:
 
 ```bash
 npm run seed:demo
 ```
 
-Judges can then open `/c/demo`, pick a sample model and see every try-on straight from the cache, with 0 credits spent.
+This seeds two campaigns marked "Sample data": `/c/demo` (live, 10 designs) and `/c/demo-closed` (closed), with sample shoppers written out so the dashboard shows every verdict, a size curve and a "not offered yet" colour. Re-running it deletes and rebuilds both campaigns, including any real visits to them. With sample models in the manifest, their try-ons are pre-generated, so judges see them straight from the cache with 0 credits spent.
 
 ### Scripts
 
@@ -107,13 +149,14 @@ Judges can then open `/c/demo`, pick a sample model and see every try-on straigh
 | `npm run dev` | Dev server |
 | `npm run build` | Production build |
 | `npm run lint` / `npm run typecheck` | ESLint / TypeScript |
+| `npm test` | Unit tests (verdicts, colours, sizes, caps, checks, queue) |
 | `npm run seed:demo` | Seed `/c/demo` |
 
 ## Privacy and security
 
 Customer photos show faces and bodies, so PreWear treats them as sensitive personal data, designed to the Nigeria Data Protection Act 2023:
 
-- **Consent first.** Plain-language screen (purpose, sent to Clothsy, AI-generated, exact deletion date), 18+ confirmation; stored with timestamp, text version and hashed IP.
+- **Consent first.** Plain-language screen (purpose, front and back photos sent to Clothsy, AI-generated, exact deletion date), 18+ confirmation; stored with timestamp, text version and hashed IP. A new consent version asks again.
 - **Private by default.** Private buckets only; images served through signed URLs that expire after 10 minutes. Designers never see customer photos (no RLS policy grants it).
 - **Deleted on schedule.** Photos and results are deleted `photo_retention_days` (default 7) after the campaign closes, and customers can delete theirs at any time.
 - **Minimal data.** EXIF/GPS stripped on the phone and again on the server. Name and contact collected only at deposit time.
@@ -123,7 +166,19 @@ Customer photos show faces and bodies, so PreWear treats them as sensitive perso
 
 ## Credit budget
 
-The 100 Clothsy credits are the scarcest resource. Guards in code: one try-on per (photo, design) pair, at most 5 try-ons per customer session, a per-campaign cap set by the designer, and a global stop at 95 credits (counting in-flight try-ons). `/admin` shows credits used from `credit_ledger`.
+The 100 Clothsy credits are the scarcest resource. Guards in code (all in `src/lib/tryon/caps.ts`):
+
+- one try-on per (photo, design) pair, and a near-identical photo reuses the earlier result;
+- at most 2 try-ons per shopper per design (a back view counts as one) and 10 per shopper per campaign;
+- at most 15 try-ons per IP address per hour;
+- a per-campaign cap set by the designer;
+- a global stop at 95 credits, counting in-flight try-ons, with a "demo credits running low" notice from 80.
+
+Failed try-ons are refunded by Clothsy and don't count. `/admin` shows credits used from `credit_ledger`, with back views counted separately. The mock (`CLOTHSY_MOCK=1`) spends nothing and works on Vercel too.
+
+## Deploying on Vercel
+
+Import the repository; Next.js is detected. Add every variable from `.env.example` (set `NEXT_PUBLIC_APP_URL` to the Vercel URL), apply the migrations to the Supabase project, add `https://<your-app>/**` to Supabase → Authentication → URL configuration (and set the Site URL to it, or magic links point at localhost), and point the Paystack test webhook at `https://<your-app>/api/webhooks/paystack`. `vercel.json` schedules the daily cleanup cron.
 
 ## Licence
 
