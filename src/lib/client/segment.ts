@@ -1,5 +1,6 @@
 "use client";
 
+import { quietMediapipeInfo } from "@/lib/client/mediapipe-log";
 import { MEDIAPIPE_VERSION } from "@/lib/client/pose";
 import { AI_LABEL, COLOUR_LABEL } from "@/lib/share-card";
 import { blurMask, hexToRgb, maskCoverage, MASK_BLUR_SHARE, MIN_MASK_COVERAGE, recolour } from "@/lib/recolour";
@@ -93,6 +94,7 @@ function load(): Promise<Segmenter> {
   if (!loading) {
     setStatus("loading");
     loading = (async () => {
+      quietMediapipeInfo();
       pruneOldCaches();
       const [bundle, wasmLoaderPath, wasmBinaryPath, model] = await Promise.all([
         blobUrl(BUNDLE_URL, "text/javascript"),

@@ -1,5 +1,6 @@
 "use client";
 
+import { quietMediapipeInfo } from "@/lib/client/mediapipe-log";
 import { evaluateShopperPoses, resultHasPerson, type Landmark, type PhotoSide, type PoseCode } from "@/lib/tryon/pose-rules";
 
 /**
@@ -35,6 +36,7 @@ let loading: Promise<Landmarker> | null = null;
 
 function load(): Promise<Landmarker> {
   loading ??= (async () => {
+    quietMediapipeInfo();
     // Left unbundled on purpose: fetched from the CDN at runtime, only when needed.
     const vision = (await import(/* webpackIgnore: true */ `${CDN}/vision_bundle.mjs`)) as Vision;
     const files = await vision.FilesetResolver.forVisionTasks(`${CDN}/wasm`);
@@ -93,9 +95,10 @@ export async function poseCheckPhoto(photo: Blob, waitMs = 12_000, side: PhotoSi
     const bitmap = await createImageBitmap(photo);
     const canvas = shrink(bitmap);
     bitmap.close();
-    const verdict = evaluateShopperPoses(lm.detect(canvas).landmarks, side);
+    const poses = lm.detect(canvas).landmarks;
+    const verdict = evaluateShopperPoses(poses, side);
     if (!verdict.ok) return { status: "retake", code: verdict.code, message: verdict.message };
-    return { status: "ok", landmarks: compact(lm.detect(canvas).landmarks[0]) };
+    return { status: "ok", landmarks: compact(poses[0]) };
   } catch {
     return { status: "unavailable" };
   }
