@@ -176,6 +176,149 @@
         "Rust": "#b5532a"
       },
       "patterned": true
+    },
+    {
+      "image": "garments/burgundy-gown.jpg",
+      "title": "Burgundy striped gown, one puff sleeve",
+      "priceNgn": 95000,
+      "colourways": [
+        "Wine",
+        "Black",
+        "Emerald",
+        "Navy",
+        "Gold"
+      ],
+      "audience": "women",
+      "campaigns": [
+        "demo"
+      ],
+      "sizes": [
+        "8",
+        "10",
+        "12",
+        "14",
+        "16",
+        "18",
+        "20"
+      ],
+      "sampleSize": "10",
+      "colourHex": {},
+      "patterned": true
+    },
+    {
+      "image": "garments/lace-mermaid-gown.jpg",
+      "title": "Champagne lace mermaid gown",
+      "priceNgn": 150000,
+      "colourways": [
+        "Champagne",
+        "Gold",
+        "Ivory",
+        "Blush pink",
+        "Black"
+      ],
+      "audience": "women",
+      "campaigns": [
+        "demo"
+      ],
+      "sizes": [
+        "8",
+        "10",
+        "12",
+        "14",
+        "16",
+        "18",
+        "20"
+      ],
+      "sampleSize": "10",
+      "colourHex": {
+        "Champagne": "#d9c39a"
+      },
+      "patterned": false
+    },
+    {
+      "image": "garments/peplum-dress.jpg",
+      "title": "Ankara peplum dress, plum and mustard",
+      "priceNgn": 48000,
+      "colourways": [
+        "Plum",
+        "Mustard",
+        "Emerald",
+        "Royal blue",
+        "Burnt orange"
+      ],
+      "audience": "women",
+      "campaigns": [
+        "demo"
+      ],
+      "sizes": [
+        "8",
+        "10",
+        "12",
+        "14",
+        "16",
+        "18",
+        "20"
+      ],
+      "sampleSize": "10",
+      "colourHex": {
+        "Plum": "#5b1f4e"
+      },
+      "patterned": true
+    },
+    {
+      "image": "garments/royal-kaftan.jpg",
+      "title": "Royal blue kaftan, gold embroidery",
+      "priceNgn": 85000,
+      "colourways": [
+        "Royal blue",
+        "Navy",
+        "Emerald",
+        "Wine",
+        "Black",
+        "Ivory"
+      ],
+      "audience": "unisex",
+      "campaigns": [
+        "demo"
+      ],
+      "sizes": [
+        "S",
+        "M",
+        "L",
+        "XL",
+        "XXL"
+      ],
+      "sampleSize": "M",
+      "colourHex": {},
+      "patterned": true
+    },
+    {
+      "image": "garments/jumpsuit.jpg",
+      "title": "Ankara wide-leg jumpsuit, tie waist",
+      "priceNgn": 52000,
+      "colourways": [
+        "Burnt orange",
+        "Royal blue",
+        "Mustard",
+        "Emerald",
+        "Sky blue"
+      ],
+      "audience": "women",
+      "campaigns": [
+        "demo"
+      ],
+      "sizes": [
+        "8",
+        "10",
+        "12",
+        "14",
+        "16",
+        "18",
+        "20"
+      ],
+      "sampleSize": "10",
+      "colourHex": {},
+      "patterned": true
     }
   ],
   "models": [

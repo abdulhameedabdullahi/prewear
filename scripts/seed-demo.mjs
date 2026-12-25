@@ -167,6 +167,53 @@ const LIVE = {
       ["maybe", "maybe", 3], ["no", "no", 6], ["yes", "no", 1],
     ],
   },
+  "garments/burgundy-gown.png": {
+    // KEEP COLLECTING: 4 pieces of 10, on pace for about 12. 6 of the 9 who picked a colour
+    // chose the sampled Wine ("make most of them in Wine").
+    minOrder: 10, breakEven: 8, moneyNeeded: 760_000, depositors: 4, extraPieces: 0,
+    colourChoices: ["Wine", "Wine", "Black", "Wine", "Emerald", "Wine", "Wine", "Gold", "Wine"],
+    answers: [
+      ["yes", "buy", 4], ["maybe", "buy", 2],
+      ["maybe", "maybe", 2], [null, "maybe", 1],
+      ["no", "no", 9], ["yes", "no", 1], ["maybe", null, 1],
+    ],
+  },
+  "garments/lace-mermaid-gown.png": {
+    // TARGET AT RISK: 1 piece of 6 after 10 days; at this pace about 3 by closing.
+    minOrder: 6, breakEven: 5, moneyNeeded: 620_000, depositors: 1, extraPieces: 0,
+    answers: [
+      ["yes", "buy", 1], ["maybe", "buy", 1],
+      ["maybe", "maybe", 2], [null, "maybe", 1],
+      ["no", "no", 11], ["yes", "no", 2],
+    ],
+  },
+  "garments/peplum-dress.png": {
+    // MAKE: 11 pieces from 9 people ≥ target 10.
+    minOrder: 10, breakEven: 8, moneyNeeded: 300_000, depositors: 9, extraPieces: 2,
+    answers: [
+      ["yes", "buy", 6], ["maybe", "buy", 4], ["no", "buy", 1],
+      ["maybe", "maybe", 4], ["no", "no", 6], [null, "no", 2], ["yes", null, 1],
+    ],
+  },
+  "garments/royal-kaftan.png": {
+    // KEEP COLLECTING: 4 pieces from 3 people of 8, on pace for about 12. 5 of the 7 who picked
+    // a colour chose the sampled Royal blue.
+    minOrder: 8, breakEven: 6, moneyNeeded: 450_000, depositors: 3, extraPieces: 1,
+    colourChoices: ["Royal blue", "Royal blue", "Emerald", "Royal blue", "Royal blue", "Navy", "Royal blue"],
+    answers: [
+      ["yes", "buy", 3], ["maybe", "buy", 2],
+      ["maybe", "maybe", 2], ["no", "no", 8], ["yes", "no", 1], ["maybe", null, 1],
+    ],
+  },
+  "garments/jumpsuit.png": {
+    // KEEP COLLECTING: 5 pieces of 12, on pace for about 15.
+    minOrder: 12, breakEven: 9, moneyNeeded: 410_000, depositors: 5, extraPieces: 0,
+    answers: [
+      ["yes", "buy", 5], ["maybe", "buy", 2],
+      ["maybe", "maybe", 2], [null, "maybe", 1],
+      ["no", "no", 10], ["yes", "no", 2],
+    ],
+  },
 };
 // An earlier campaign by the same designer, already closed: the verdicts after close.
 const CLOSED = {
