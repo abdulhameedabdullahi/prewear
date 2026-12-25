@@ -11,7 +11,6 @@ export type AudienceFilter = (typeof AUDIENCE_FILTERS)[number];
 export const AUDIENCE_LABEL: Record<Audience, string> = { women: "Women’s", men: "Men’s", unisex: "Unisex" };
 export const FILTER_LABEL: Record<AudienceFilter, string> = { women: "Women’s", men: "Men’s", all: "All" };
 
-export const isAudience = (v: unknown): v is Audience => typeof v === "string" && (AUDIENCES as readonly string[]).includes(v);
 export const isAudienceFilter = (v: unknown): v is AudienceFilter =>
   typeof v === "string" && (AUDIENCE_FILTERS as readonly string[]).includes(v);
 

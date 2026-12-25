@@ -73,12 +73,6 @@ export const InfoIcon = (p: IconProps) => (
     <path d="M12 11v5M12 8h.01" />
   </Svg>
 );
-export const AlertCircleIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <circle cx="12" cy="12" r="9" />
-    <path d="M12 8v5M12 16h.01" />
-  </Svg>
-);
 export const WarningIcon = (p: IconProps) => (
   <Svg {...p}>
     <path d="M12 4l9 16H3z" />

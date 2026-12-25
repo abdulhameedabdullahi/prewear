@@ -19,9 +19,6 @@ export function slugify(input: string) {
     .slice(0, 48);
 }
 
-export const STANDARD_SIZES = ["S", "M", "L", "XL", "XXL"] as const;
-export const UK_SIZES = ["UK 8", "UK 10", "UK 12", "UK 14", "UK 16", "UK 18", "UK 20"] as const;
-
 export const formatDate = (d: string | Date) =>
   new Date(d).toLocaleDateString("en-NG", { day: "numeric", month: "long", year: "numeric" });
 

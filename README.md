@@ -83,6 +83,8 @@ src/
   proxy.ts                       refreshes designer session, guards /dashboard and /admin
 supabase/migrations/             schema, RLS policies, private buckets
 scripts/seed-demo.mjs            seeds the /c/demo campaign
+assets/garments/                 the demo's garment images
+docs/screenshots/                screenshots in this README
 ```
 
 ### API routes
@@ -134,9 +136,11 @@ npm run dev
 
 ### Demo campaign
 
-Put the garment images (and, optionally, consenting adult model photos) in `scripts/demo-assets/` (git-ignored), copy `manifest.example.json` to `manifest.json`, then:
+The demo's garment images are in `assets/garments/`. Copy them to `scripts/demo-assets/garments/` (git-ignored, along with any consenting adult model photos), copy `manifest.example.json` to `manifest.json`, then:
 
 ```bash
+mkdir -p scripts/demo-assets/garments && cp assets/garments/*.png scripts/demo-assets/garments/
+cp scripts/demo-assets/manifest.example.json scripts/demo-assets/manifest.json
 npm run seed:demo
 ```
 
@@ -151,6 +155,7 @@ This seeds two campaigns marked "Sample data": `/c/demo` (live, 10 designs) and 
 | `npm run lint` / `npm run typecheck` | ESLint / TypeScript |
 | `npm test` | Unit tests (verdicts, colours, sizes, caps, checks, queue) |
 | `npm run seed:demo` | Seed `/c/demo` |
+| `node scripts/eval-fidelity.mjs` | Score the try-on checks offline against labelled cases (no credits) |
 
 ## Privacy and security
 

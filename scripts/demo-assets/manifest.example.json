@@ -7,7 +7,7 @@
   "sampleShoppers": 30,
   "garments": [
     {
-      "image": "garments/wrap-dress.jpg",
+      "image": "garments/wrap-dress.png",
       "title": "Ankara wrap dress, puff sleeves",
       "priceNgn": 45000,
       "colourways": [
@@ -34,7 +34,7 @@
       "patterned": true
     },
     {
-      "image": "garments/kaftan.jpg",
+      "image": "garments/kaftan.png",
       "title": "Adire kaftan, wide sleeves",
       "priceNgn": 38000,
       "colourways": [
@@ -65,7 +65,7 @@
       "patterned": true
     },
     {
-      "image": "garments/buba-iro.jpg",
+      "image": "garments/buba-iro.png",
       "title": "Aso-oke buba and iro set",
       "priceNgn": 65000,
       "colourways": [
@@ -94,7 +94,7 @@
       "patterned": true
     },
     {
-      "image": "garments/agbada.jpg",
+      "image": "garments/agbada.png",
       "title": "Ivory agbada, gold embroidery",
       "priceNgn": 120000,
       "colourways": [
@@ -122,7 +122,7 @@
       "patterned": false
     },
     {
-      "image": "garments/senator.jpg",
+      "image": "garments/senator.png",
       "title": "Senator suit, long tunic",
       "priceNgn": 55000,
       "colourways": [
@@ -148,7 +148,7 @@
       "patterned": false
     },
     {
-      "image": "garments/adire-set.jpg",
+      "image": "garments/adire-set.png",
       "title": "Adire shirt and trousers set",
       "priceNgn": 42000,
       "colourways": [
@@ -178,7 +178,7 @@
       "patterned": true
     },
     {
-      "image": "garments/burgundy-gown.jpg",
+      "image": "garments/burgundy-gown.png",
       "title": "Burgundy striped gown, one puff sleeve",
       "priceNgn": 95000,
       "colourways": [
@@ -206,7 +206,7 @@
       "patterned": true
     },
     {
-      "image": "garments/lace-mermaid-gown.jpg",
+      "image": "garments/lace-mermaid-gown.png",
       "title": "Champagne lace mermaid gown",
       "priceNgn": 150000,
       "colourways": [
@@ -236,7 +236,7 @@
       "patterned": false
     },
     {
-      "image": "garments/peplum-dress.jpg",
+      "image": "garments/peplum-dress.png",
       "title": "Ankara peplum dress, plum and mustard",
       "priceNgn": 48000,
       "colourways": [
@@ -266,7 +266,7 @@
       "patterned": true
     },
     {
-      "image": "garments/royal-kaftan.jpg",
+      "image": "garments/royal-kaftan.png",
       "title": "Royal blue kaftan, gold embroidery",
       "priceNgn": 85000,
       "colourways": [
@@ -293,7 +293,7 @@
       "patterned": true
     },
     {
-      "image": "garments/jumpsuit.jpg",
+      "image": "garments/jumpsuit.png",
       "title": "Ankara wide-leg jumpsuit, tie waist",
       "priceNgn": 52000,
       "colourways": [

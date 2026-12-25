@@ -2,7 +2,7 @@ import "server-only";
 import { tryonTitle, type Audience } from "@/lib/audience";
 import { after } from "next/server";
 import { adminClient, BUCKETS } from "@/lib/supabase/admin";
-import { logTryon, provider, providerNamed, type ImageFile, type ProviderStatus, type TryOnProvider } from "@/lib/tryon/provider";
+import { logTryon, provider, providerFor, providerNamed, type ImageFile, type ProviderStatus, type TryOnProvider } from "@/lib/tryon/provider";
 import { assertCanSpend } from "@/lib/tryon/credit-guard";
 import { toWatermarkedWebp } from "@/lib/images";
 import { HttpError } from "@/lib/http";
@@ -493,7 +493,7 @@ export async function refreshTryon(id: string) {
   if (!row) throw new HttpError(404, "Try-on not found", "NOT_FOUND");
   if (row.status !== "pending" || !row.clothsy_id) return row;
 
-  const p = providerNamed(row.clothsy_id.startsWith("mock_") ? "mock" : "clothsy");
+  const p = providerFor(row.clothsy_id);
   const polledAt = Date.now();
   if (!row.timings?.first_poll) await markStages(id, { first_poll: polledAt });
   const remote = p.name === "mock" ? await mockRetrieve(row) : await p.retrieve(row.clothsy_id);
